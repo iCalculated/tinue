@@ -1,6 +1,6 @@
 // The analysis view's Threats toggle, end to end: the real server (server/server.js) on a new database with two
-// fixture puzzles, and the real page in headless Chrome. The opponent's threats (the red line under the engine lines; the
-// board is PTN Ninja's, served by a local stand-in, which draws no rings or arrows: line 1's squares are highlighted) are off by default, as on Lichess (Sasha, 2026-11-22); the Threats button or
+// fixture puzzles, and the real page in headless Chrome. The opponent's threats (the red line under the engine lines, and red marks over the board: PTN
+// Ninja's, served by a local stand-in) are off by default, as on Lichess (Sasha, 2026-11-22); the Threats button or
 // x shows them, x only while the analysis view is shown (not while solving, not in a field); they stay on while
 // stepping through the puzzle, and the next puzzle starts with them off; turning them on or off moves nothing above the
 // threat line (measured), beside the board and in the phone's dock; the production build (window.TINUE_ANALYSIS false)
@@ -133,15 +133,15 @@ async function solve() {
 }
 // At the puzzle's first position (⏮), its analysis in (the solver's threats known)
 const toFirst = async () => { await click('#moves button[data-step="first"]'); await until(`${S}.view === 0 && ${S}.sol && ${S}.evalKey === ''`, 'the first position analysed'); await sleep(400); };
-const st = () => ev(`(() => { const b = document.querySelector('#moves [data-thr]'), t = document.querySelector('#moves .threat');
-  return { thr: ${S}.thr ?? null, button: b ? { pressed: b.getAttribute('aria-pressed'), name: b.textContent.trim(), title: b.title } : null, text: t ? t.textContent : null,
-    marks: document.querySelectorAll('#board svg, #board .tb-sq').length, best: (window.__e2e.board().shapeKey || '').split(' ').filter(Boolean).length, threats: (${S}.sol?.threats || []).length, ana: !!document.querySelector('#moves .eng.ana') }; })()`);
+const st = () => ev(`(() => { const b = document.querySelector('#moves [data-thr]'), t = document.querySelector('#moves .ana-thr') || document.querySelector('#moves .ana-st .threat');
+  return { thr: ${S}.thr ?? null, button: b ? { pressed: b.getAttribute('aria-pressed'), name: b.textContent.trim(), title: b.title } : null, text: t?.textContent || null,
+    marks: document.querySelectorAll('#board .ana-ov .sh.threat').length, ov: !!document.querySelector('#board .ana-ov'), best: document.querySelectorAll('#board .ana-ov .sh.best:not(.lb)').length, hl: (window.__e2e.board().shapeKey || '').split(' ').filter(Boolean).length, threats: (${S}.sol?.threats || []).length, ana: !!document.querySelector('#moves .eng.ana') }; })()`);
 // Every box above the threat line (and the board, the step buttons), to the pixel
 const rects = (sels) => ev(`scrollTo(0, 0), (${JSON.stringify(sels)}).flatMap((s) => [...document.querySelectorAll(s)].map((e, i) => { const r = e.getBoundingClientRect(); return s + '#' + i + ' ' + [r.left, r.top, r.width, r.height].map((v) => v.toFixed(1)).join(','); }))`);
-const ABOVE = ['#board', '#moves .eng-h', '#moves .cbar', '#moves .rws', '#moves .ln', '#moves .thr-t', '#moves .nav'];
-const ABOVE_DOCK = ['#board', '#moves .dock .eng-slot', '#moves .chips', '#moves .chip', '#moves .eng-b', '#moves .thr-t', '#moves .nav'];
-const showsThreats = (s, where) => { assert.equal(s.marks, 0, where + ': nothing drawn over PTN Ninja ' + JSON.stringify(s)); assert.match(s.text || '', /^(Tak by|Tinuë by|\w+ threatens)/, where + ': the threat line'); };
-const showsNone = (s, where) => { assert.equal(s.marks, 0, where + ': nothing drawn over PTN Ninja ' + JSON.stringify(s)); assert.equal(s.text, null, where + ': no threat line'); };
+const ABOVE = ['#board', '#moves .ana-h', '#board-wrap .ana-gauge', '#moves .ana-rows', '#moves .ln', '#moves .ana-thr', '#moves .thr-t', '#moves .mscroll', '#moves .nav'];
+const ABOVE_DOCK = ['#board', '#moves .dock', '#moves .dock .eng-slot', '#moves .chip', '#moves .ana-tape', '#moves .thr-t', '#moves .nav'];
+const showsThreats = (s, where) => { assert.ok(s.marks > 0, where + ': red marks over the board ' + JSON.stringify(s)); assert.equal(s.hl, 0, where + ': no squares highlighted beside them'); assert.match(s.text || '', /^(Tak by|Tinuë by)/, where + ': the threat line'); };
+const showsNone = (s, where) => { assert.equal(s.marks, 0, where + ': no red marks ' + JSON.stringify(s)); assert.equal(s.text, null, where + ': no threat line'); };
 
 // ---------- 1. off by default; the button and x; nothing above the threat line moves ----------
 await size(1280, 800);
@@ -158,19 +158,19 @@ s = await st();
 assert.ok(s.threats > 0, 'the fixture has threats at its first position');
 assert.deepEqual(s.button && [s.button.pressed, s.button.name], ['false', 'Threats'], 'the button, unpressed');
 assert.match(s.button.title, /\(x\)/, 'its title names the key');
-assert.ok(s.best > 0, 'line 1 is highlighted on PTN Ninja (its squares)');
+assert.equal(s.best, 1, 'line 1 is a mark over the board'); assert.equal(s.hl, 0, 'not squares highlighted in it');
 showsNone(s, 'by default');
-step('off by default: a Threats button (unpressed, titled with its key), no threat line; line 1 highlighted on PTN Ninja');
+step('off by default: a Threats button (unpressed, titled with its key), no threat line; line 1 a mark over the board');
 await shot('d-off.png');
 const r0 = await rects(ABOVE);
 await click('#moves [data-thr]'); await sleep(300);
 s = await st();
 assert.equal(s.button.pressed, 'true'); assert.equal(s.thr, true);
 showsThreats(s, 'the button on');
-assert.ok(s.best > 0, 'line 1 still highlighted on PTN Ninja with the threats on');
+assert.ok(s.best > 0, 'line 1 still marked with the threats on');
 assert.equal(await ev(`document.activeElement?.matches('[data-thr]')`), true, 'the button keeps focus through the redraw');
 assert.deepEqual(await rects(ABOVE), r0, 'nothing above the threat line moved');
-step('the button: on shows the threat line (nothing drawn over the board); the button keeps focus; nothing above it moved');
+step('the button: on shows the threat line and red marks over the board; the button keeps focus; nothing above it moved');
 await shot('d-on.png');
 await ev('(document.activeElement.blur(), true)');
 await key('x'); await sleep(300);
@@ -198,11 +198,11 @@ for (const [dir, what] of [[1, 'forward'], [1, 'forward'], [-1, 'back'], [-1, 'b
   s = await st();
   assert.equal(s.thr, true, 'still on after stepping ' + what);
   assert.equal(s.button?.pressed, 'true');
-  if (s.threats) showsThreats(s, 'after ' + what); else assert.equal(s.marks, 0);
+  if (s.marks) showsThreats(s, 'after ' + what); else assert.match(s.text || '', /^(No road threats)?$/);
 }
 s = await st(); showsThreats(s, 'back at the first position');
 step('on stays on while stepping through the puzzle (the line follows each position)');
-// a position with no threats (the end, a won game): the button stays, on shows nothing more
+// a finished position: the button stays in its place, off duty; x changes nothing there
 await click('#moves button[data-step="last"]'); await sleep(1200);
 s = await st();
 assert.equal(s.button?.pressed, 'true'); assert.equal(s.marks, 0); assert.equal(s.text, null);
@@ -210,7 +210,7 @@ const rEnd = await ev(`JSON.stringify(document.querySelector('#moves .thr-t').ge
 await key('x'); await sleep(250);
 assert.equal(await ev(`JSON.stringify(document.querySelector('#moves .thr-t').getBoundingClientRect())`), rEnd, 'the button stays put');
 await key('x'); await sleep(250);
-step('a position without threats: the button stays in place, on adds nothing');
+step('a finished game: the button stays in place, says nothing');
 // x on another page (Settings, Rush): the solved puzzle's view is only hidden there, its button still in the DOM; x
 // does nothing, and coming back to the puzzle finds the threats as they were
 const viewShown = (v) => `!document.querySelector('#${v}').classList.contains('hidden') && document.querySelector('#view-puzzle').classList.contains('hidden')`;
@@ -231,16 +231,16 @@ step('x on Settings and on Rush does nothing; back at the puzzle the threats are
 // ---------- 3. the phone's dock ----------
 await click('#moves button[data-step="first"]'); await sleep(300);
 await size(390, 844, true); await sleep(900);
-await until(`!!document.querySelector('#moves .dock .eng.ana.docked [data-thr]')`, 'the dock\'s Threats button');
+await until(`!!document.querySelector('#moves .ana-dock [data-thr]')`, 'the dock\'s Threats button');
 s = await st(); assert.equal(s.button.pressed, 'true'); showsThreats(s, 'docked, still on');
 const p1 = await rects(ABOVE_DOCK);
 await click('#moves .dock [data-thr]'); await sleep(300);
 s = await st(); assert.equal(s.button.pressed, 'false'); showsNone(s, 'docked off');
 assert.deepEqual(await rects(ABOVE_DOCK), p1, 'docked: nothing above the threat line moved');
 const bh = await ev(`document.querySelector('#moves .dock [data-thr]').getBoundingClientRect().height`);
-assert.ok(bh >= 28, 'a finger-sized button in the dock: ' + bh);
-// ... and wholly inside its row (.eng-b, 32 px, overflow hidden: a taller button would be cut) and on screen
-const fit = await ev(`(() => { const b = document.querySelector('#moves .dock [data-thr]').getBoundingClientRect(), r = document.querySelector('#moves .dock .eng-b').getBoundingClientRect();
+assert.ok(bh >= 40, 'a finger-sized button in the dock: ' + bh);
+// ... and wholly inside the step row and on screen
+const fit = await ev(`(() => { const b = document.querySelector('#moves .dock [data-thr]').getBoundingClientRect(), r = document.querySelector('#moves .dock .nav').getBoundingClientRect();
   return { b: [b.left, b.top, b.right, b.bottom], r: [r.left, r.top, r.right, r.bottom], w: innerWidth }; })()`);
 assert.ok(fit.b[1] >= fit.r[1] - 0.5 && fit.b[3] <= fit.r[3] + 0.5 && fit.b[0] >= fit.r[0] - 0.5 && fit.b[2] <= Math.min(fit.r[2], fit.w) + 0.5, 'the dock\'s button inside its row and on screen ' + JSON.stringify(fit));
 await shot('p-off.png');
@@ -248,7 +248,7 @@ await click('#moves .dock [data-thr]'); await sleep(300);
 showsThreats(await st(), 'docked on');
 assert.deepEqual(await rects(ABOVE_DOCK), p1, 'docked: nothing moved (on)');
 await shot('p-on.png');
-step('the phone\'s dock: its own button (28 px), the same toggle; the board, chips and the selected line\'s row never move');
+step('the phone\'s dock: its own button (40 px), the same toggle; the board, the rows and the tape never move');
 await size(1280, 800); await sleep(600);
 
 // ---------- 4. the next puzzle starts with them off ----------

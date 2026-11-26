@@ -222,11 +222,11 @@ async function after(where, prod, phone = false) {
   await until(`${S}.status === 'solved' && !${S}.busy`, where + ': over');
   await sleep(600);
   const ls = await links();
-  const want = prod ? [phone ? 'dock' : 'nav'] : [phone ? 'dock' : 'nav', 'info'];
+  const want = prod ? [phone ? 'dock' : 'nav'] : phone ? ['info'] : ['nav', 'info']; // (the beta's dock has the engine's switch and Threats there)
   assert.deepEqual(ls.map((l) => l.where).sort(), want.sort(), where + ': where the links are ' + JSON.stringify(ls));
   for (const l of ls) { assert.equal(l.target, '_blank'); assert.match(l.rel, /noopener/); assert.ok(l.shown, where + ': shown'); }
-  assert.equal(ls.find((l) => l.where !== 'info').text, '↗');
-  assert.equal(await ev(`document.querySelector('#moves .nav a[data-ninja]').getAttribute('aria-label')`), 'Open this line in PTN Ninja');
+  if (prod || !phone) assert.equal(ls.find((l) => l.where !== 'info').text, '↗');
+  if (prod || !phone) assert.equal(await ev(`document.querySelector('#moves .nav a[data-ninja]').getAttribute('aria-label')`), 'Open this line in PTN Ninja');
   if (prod) {
     assert.equal(await ev(`!!document.querySelector('link[href*="analysis.css"]')`), false, where + ': no analysis.css');
     assert.equal(await ev(`document.querySelectorAll('#moves .chip, #moves .eng.ana, #moves [data-thr]').length`), 0, where + ': nothing else of the analysis view');
