@@ -453,11 +453,14 @@ export function childLine(l) {
   const ev = turnEv(l?.ev, true);
   return ev && { move: l.pv[1] ?? null, pv: l.pv.slice(1), ev, src: l.src, depth: l.depth, tags: [], prov: true };
 }
-// The other way: the best line after `move`, as the line that begins with it.
+// The other way: the best line after `move`, as the line that begins with it. (up: a loss there is that move's, not the
+// position's: another move may hold.)
 export function parentLine(l, move) {
   const ev = turnEv(l?.ev, false);
-  return ev && { move, pv: [move, ...(l.pv || [])], ev, src: l.src, depth: l.depth, tags: [], prov: true };
+  return ev && { move, pv: [move, ...(l.pv || [])], ev, src: l.src, depth: l.depth, tags: [], prov: true, up: true };
 }
+// Whether a line says nothing of its position: a losing move carried up, the only one known.
+export const onlyLoss = (l) => !!l?.up && l.ev.kind === 'loss';
 // Of two engine answers about one position, the one to keep: a finished one, then the deeper, then the one with more lines.
 export function betterEntry(a, b) {
   if (!a || !b) return a || b;

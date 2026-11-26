@@ -210,6 +210,20 @@ await test('stepping carries what is known: the rest of the line played, one ply
   assert.deepEqual([R.S.lines[0].move, R.S.lines[0].pv[1]], ['d3', 'b4']);
   assert.ok(p > 0 && p < 1);
 });
+await test('a losing move carried up says nothing of the position before it: no verdict, no chain of it, and the engine\'s own answer outranks it', async () => {
+  const R = rig({ reply: () => undefined });
+  R.at(6); await R.pass(500);
+  R.sent[0].done({ engine: 'syntaks', depth: 10, lines: [{ move: 'b4', pv: ['b4'], winProb: 1, mate: 3, depth: 10 }] }); await R.pass(10);
+  const won = R.S.lines[0].ev.kind === 'win';
+  R.at(5);
+  assert.equal(R.S.lines[0].ev.kind, won ? 'loss' : 'win');
+  if (won) { R.at(4); assert.ok(!R.S.lines.length, 'not carried further'); }
+  assert.ok(won, 'the case is the one meant');
+  R.at(5); await R.pass(900);
+  R.sent.at(-1).done({ engine: 'syntaks', depth: 10, lines: [{ move: 'e2', pv: ['e2'], winProb: 0.5, mate: null, depth: 10 }] }); await R.pass(10);
+  assert.equal(R.S.lines[0].move, 'e2');
+  assert.match(view, /!onlyLoss\(l1\) \? l1\.ev/);
+});
 await test('your lines: several are kept, the same move enters its line again, and the solution follows from the fork', async () => {
   const R = rig(), { S } = R, off = R.official();
   await R.ana.explored([...off.slice(0, 4), 'e5']);

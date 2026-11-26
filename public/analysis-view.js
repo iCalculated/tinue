@@ -9,7 +9,7 @@ import { legalPrefix } from './playon.js';
 import { moveSquares } from './lines.js';
 import { noWinText } from './engine.js';
 import { fromSyntaks, fromTiltak, fromChild, endLine, quickLine, mergeLines, pickCandidates, pinnedAt, threatGroups, chipLabel, numberedPV, ptnParts,
-  fitRows, childLine, parentLine, betterEntry, roadThreats, arrowsFor, boardPlace, triesTree, shapesSvg, moveShape } from './analysis.js';
+  fitRows, childLine, parentLine, onlyLoss, betterEntry, roadThreats, arrowsFor, boardPlace, triesTree, shapesSvg, moveShape } from './analysis.js';
 import { picture, pictureHTML } from './rush-look.js';
 
 // A step within QUICK ms of the last is one of a run: nothing is asked until STILL ms after its last. The server takes 30
@@ -74,7 +74,7 @@ export function createAnalysis(d) {
     const a = prev.plies, b = P.plies, starts = (x, y) => x.length === y.length + 1 && y.every((m, i) => m === x[i]);
     let l = null;
     if (starts(b, a)) { const from = was.find((x) => x.move === b.at(-1)); l = from && from.ev.kind !== 'pending' ? childLine(from) : null; }
-    else if (starts(a, b)) { const m = a.at(-1); l = prev.over ? { ...endLine(m, prev.over, P.mover), prov: true } : was[0] ? parentLine(was[0], m) : null; }
+    else if (starts(a, b)) { const m = a.at(-1); l = prev.over ? { ...endLine(m, prev.over, P.mover), prov: true, up: true } : was[0] && !onlyLoss(was[0]) ? parentLine(was[0], m) : null; }
     if (!l) return;
     if (!l.move) e.ev = l.ev;
     else if (!e.inh?.length || l.ev.proven || (l.depth ?? 0) >= (e.inh[0].depth ?? 0)) e.inh = [l, ...(e.inh || []).filter((x) => x.ev.proven && x.move !== l.move)];
@@ -390,7 +390,7 @@ export function createAnalysis(d) {
     const S = d.S(), P = cur, e = S.eng || {}, l1 = S.lines[0], busy = on && (e.thinking || e.more);
     if (P.over) return { vd: P.over.winner ? `${colorName(P.over.winner)} won` : 'Draw', p: P.over.winner ? +(P.over.winner === 1) : 0.5, solid: true };
     if (!on) return { vd: 'Engine off', p: null, src: '' };
-    const ev = l1 && l1.ev.kind !== 'pending' ? l1.ev : S.sol?.tinue ? { kind: 'loss', n: 1, proven: true } : entry(P.key).eng?.done ? null : entry(P.key).ev || null;
+    const ev = l1 && l1.ev.kind !== 'pending' && !onlyLoss(l1) ? l1.ev : S.sol?.tinue ? { kind: 'loss', n: 1, proven: true } : entry(P.key).eng?.done ? null : entry(P.key).ev || null;
     const guess = l1?.prov || !l1, src = paced > now() ? `Syntaks in ${Math.ceil((paced - now()) / 1000)} s`
       : e.down ? `No answer <button type="button" class="link" data-retry>Retry</button>`
       : e.src === 'solver' ? d.SRC.solver('').replace('>solver<', '>Solver<') : (d.SRC[e.src]?.(e.nodes ? ` (${e.nodes} nodes, ${Math.round(e.ms || 0)} ms)` : '') || '') + (e.depth ? ` · depth ${e.depth}` : '');
@@ -475,13 +475,13 @@ export function createAnalysis(d) {
     const S = d.S();
     if (!ui || cur?.s !== S || S.evalKey !== cur.path) return;
     const place = boardPlace(board.look, cur.size), M = board.frameM?.(), lines = S.lines;
-    const list = cur.over ? [] : arrowsFor(lines, t?.moves, peek ? peek.L : S.sel, cur.g), over = place && M;
+    const list = cur.over || onlyLoss(lines[0]) && !t ? [] : arrowsFor(lines, t?.moves, peek ? peek.L : S.sel, cur.g), over = place && M;
     html(ui.ov, over ? shapesSvg(list, cur.size, M) : '');
     if (over) {
       attr(ui.ov, 'viewBox', `0 0 ${cur.size} ${cur.size}`);
       css(ui.ov, 'top', (100 * place.top * place.ratio).toFixed(3) + '%'); css(ui.ov, 'height', (100 * place.ratio).toFixed(3) + '%');
     }
-    board.shapes?.(over || !lines[0] ? [] : [{ role: 'best', sqs: moveSquares(lines[0].move) }]);
+    board.shapes?.(over || !lines[0] || onlyLoss(lines[0]) ? [] : [{ role: 'best', sqs: moveSquares(lines[0].move) }]);
   }
 
   // ---------- the move list ----------
@@ -629,7 +629,7 @@ export function createAnalysis(d) {
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); return d.navTo(e.key === 'ArrowUp' ? 0 : Infinity); }
     if (e.repeat) return;
     const act = { l: () => setEngine(!on), x: () => cur.over || toggleThreats(), n: () => d.justLocked() || d.loadNext(), f: () => dispatchEvent(new KeyboardEvent('keydown', { key: '-', cancelable: true })),
-      ' ': () => S.lines[0] && S.lines[0].ev.kind !== 'pending' && d.playPV(0, 0), Escape: () => peek ? closePeek(true) : back(), '?': help }[e.key];
+      ' ': () => S.lines[0] && S.lines[0].ev.kind !== 'pending' && !onlyLoss(S.lines[0]) && d.playPV(0, 0), Escape: () => peek ? closePeek(true) : back(), '?': help }[e.key];
     if (!act || (e.key === ' ' && t?.closest?.('button, a, select, summary'))) return;
     e.preventDefault(); act();
   }
