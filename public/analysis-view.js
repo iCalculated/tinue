@@ -741,7 +741,7 @@ export function createAnalysis(d) {
         return;
       }
       const at = e.buttons ? null : pvAt(e.target);
-      if (!at) return closePeek(true);
+      if (!at) return peek && !e.buttons && e.target.closest('.pvline') === ui.rows[peek.L].el.querySelector('.pvline') ? undefined : closePeek(true); // (between two moves of its line: it stays)
       if (peek) return openPeek(...at);
       drop(peekT); peekT = later(() => openPeek(...at), 60);
     });
