@@ -283,6 +283,11 @@ export function createAnalysis(d) {
     S.branch = t; S.onBranch = true; S.view = moves.length < t.moves.length ? full.length : null;
   }
   const go = async (full) => { const S = d.S(); enter(full); show(); await d.showLine(d.shownLine(), full.length); if (d.S() === S) d.afterExplore(); };
+  // The puzzle is over: the board usually has the whole solution already.
+  function opened() {
+    const S = d.S(), official = d.officialLine(), bs = board.snaps;
+    if (S.loadedKey == null && board.state === 'up' && bs.length === official.length + 1 && official.every((m, i) => bs[i + 1].ptn === m)) S.loadedKey = official.join(' ');
+  }
   // A legal move made on the board: full ends with it.
   function explored(full) {
     const bs = board.snaps;
@@ -386,8 +391,8 @@ export function createAnalysis(d) {
     if (P.over) return { vd: P.over.winner ? `${colorName(P.over.winner)} won` : 'Draw', p: P.over.winner ? +(P.over.winner === 1) : 0.5, solid: true };
     if (!on) return { vd: 'Engine off', p: null, src: '' };
     const ev = l1 && l1.ev.kind !== 'pending' ? l1.ev : S.sol?.tinue ? { kind: 'loss', n: 1, proven: true } : entry(P.key).eng?.done ? null : entry(P.key).ev || null;
-    const guess = l1?.prov || !l1, src = paced > now() ? `Syntaks again in ${Math.ceil((paced - now()) / 1000)} s`
-      : e.down ? `${syntaksBoard(P.size, P.komi) ? 'Syntaks' : 'Tiltak'} isn’t answering <button type="button" class="link" data-retry>Retry</button>`
+    const guess = l1?.prov || !l1, src = paced > now() ? `Syntaks in ${Math.ceil((paced - now()) / 1000)} s`
+      : e.down ? `No answer <button type="button" class="link" data-retry>Retry</button>`
       : e.src === 'solver' ? d.SRC.solver('').replace('>solver<', '>Solver<') : (d.SRC[e.src]?.(e.nodes ? ` (${e.nodes} nodes, ${Math.round(e.ms || 0)} ms)` : '') || '') + (e.depth ? ` · depth ${e.depth}` : '');
     if (!ev) return { vd: e.none ? (/inconclusive/i.test(e.none) ? 'No win found' : 'No forced win') : '…', p: null, src, busy };
     const who = (me) => colorName(me ? P.mover : 3 - P.mover), p = d.whiteChance(ev, P.mover);
@@ -448,7 +453,7 @@ export function createAnalysis(d) {
     const msgs = P.over ? [d.overText(), `Step back (${keyed ? '←' : '◀'}) to explore`] : on && !S.lines.length && e.none ? ['No forced win found'] : [];
     ui.rows.forEach((r, i) => {
       const l = msgs.length ? null : S.lines[i], c = l && chipLabel(l.ev, P.mover);
-      cls(r.el, 'ana-row ln' + (l ? (i === S.sel ? ' sel' : '') + (l.prov && !l.ev.proven ? ' prov' : '') : ' empty'));
+      cls(r.el, 'ana-row ln' + (l ? (i === S.sel ? ' sel' : '') + (l.prov && !l.ev.proven ? ' guess' : '') : ' empty'));
       cls(r.chip, 'chip' + (l ? ` s${c.side}${l.ev.proven ? ' pr' : ''}` : ''));
       text(r.chip, l ? c.text : '');
       if (r.chip.disabled !== !l) r.chip.disabled = !l;
@@ -669,5 +674,5 @@ export function createAnalysis(d) {
     for (const k of ['scroll', 'blur']) addEventListener(k, () => closePeek(true));
   }
 
-  return { mount, show, leave: left, click, explored, play, back, cache };
+  return { mount, show, opened, leave: left, click, explored, play, back, cache };
 }

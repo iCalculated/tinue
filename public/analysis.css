@@ -7,7 +7,7 @@
 .ana-h { position: relative; display: flex; align-items: center; gap: 8px; height: 44px; }
 .ana-h .vd { flex: none; width: 132px; font: 700 17px/1.25 "Noto Sans", -apple-system, sans-serif; letter-spacing: -.2px; color: var(--fg-hi); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ana-src, .ana-st { font: 500 12px/1.3 "Noto Sans", -apple-system, sans-serif; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ana-src { font-size: 11px; flex: 1 1 0; min-width: 0; text-align: right; }
+.ana-src { font-size: 11px; line-height: 16px; height: 16px; flex: 1 1 0; min-width: 0; text-align: right; }
 .ana-src .src.src, .ana-st .src.src { margin: 0; font: inherit; color: inherit; }
 .ana-src .link, .ana-st .link { padding: 0; font: inherit; color: var(--accent); }
 .puzzle-page.ana-on .ana-sw { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 30px; margin-left: -3px; padding: 0; border: 0; background: none; cursor: pointer; }
@@ -39,7 +39,7 @@
 .eng.ana .ana-row .chip.s0 { background: var(--bg3); color: var(--fg); }
 .eng.ana .ana-row .chip.pr { font-weight: 800; }
 .eng.ana .ana-row .chip:hover:enabled { filter: brightness(1.1); }
-.eng.ana .ana-row.prov .chip, .eng.ana .ana-row.prov .pvline { opacity: .6; }
+.eng.ana .ana-row.guess .chip, .eng.ana .ana-row.guess .pvline { opacity: .6; }
 .eng.ana .ana-row .pvline { flex: 1 1 0; gap: 0; align-items: center; min-height: 0; height: 28px; overflow: hidden; flex-wrap: nowrap;
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent); }
 .eng.ana .ana-row .mn { flex: none; margin: 0 1px 0 7px; font: 13px/1.3 var(--mono); color: var(--muted); white-space: nowrap; }
@@ -133,7 +133,7 @@
   .ana-strip .mv.cur.cur { background: var(--btn); color: #fff; }
   .ana-strip .mv[data-v]::after { content: none; }
   .puzzle-page.ana-on .moves .ana-tape .ana-back { width: 72px; margin: 0; font-size: 12px; text-align: right; }
-  .puzzle-page.ana-on .moves .dock .nav { grid-template-columns: repeat(4, 1fr) 52px 52px; gap: 6px; }
+  .puzzle-page.ana-on .moves .dock .nav { grid-template-columns: repeat(4, 1fr) 44px 44px; gap: 6px; }
   .puzzle-page.ana-on .moves .dock .nav .ana-sw { width: auto; margin: 0; border: 1px solid var(--line); background: var(--bg3); border-radius: var(--r-ctl); }
   .puzzle-page.ana-on .moves .dock .nav .thr-t { height: 40px; border-radius: var(--r-ctl); background: var(--bg3); font-size: 17px; }
   .puzzle-page.ana-on .moves .dock .nav .thr-t[aria-pressed="true"] { background: rgba(236, 122, 116, .2); }

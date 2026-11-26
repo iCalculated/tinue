@@ -559,7 +559,7 @@ if (ANALYSIS) document.head.append(Object.assign(document.createElement('link'),
 let ana = null;
 const anaReady = ANALYSIS ? import('./analysis-view.js').then((m) => {
   ana = m.createAnalysis({ S: () => S, board, engine, tiltak, serverAnalyze, API, SRC, store, finePointer, pend: () => pend, shownLine, officialLine, gameAt, enginePos, fromEngine, treePlies, whiteChance,
-    colorName, esc, showLine, viewPly, afterExplore, navTo, listRows, fitDock, justLocked: () => justViewed() || justEnded(), loadNext, refreshNinja, playPV, overText: () => overText(shownOver()) });
+    colorName, esc, showLine, viewPly, afterExplore, navTo, listRows, fitDock, justLocked: () => justViewed() || justEnded(), loadNext, refreshNinja, playPV, overText: () => overNote(shownOver()).split('. ')[0] });
 }, (e) => console.warn(e)) : null;
 // After the puzzle, the engine's best line for the position on the board (line 1: public/analysis.js's line model, from the
 // mover's side): 6×6 from Syntaks on the server; 4×4/5×5 from Tiltak in the browser, streamed; boards neither engine plays, and 6×6 when the server can't answer: the solver's forced-win line (never Tiltak on 6×6, Sasha 2026-11-21: "we
@@ -1537,6 +1537,7 @@ function slowSolve(canon, tMove, node) {
 async function openExploration() {
   if (anaReady && !ana) { const s = S; await anaReady; if (S !== s) return; }
   await board.ui({ disableBoard: false, dropOnStray: true }); // roads are drawn only where one is complete (the board does that by itself)
+  ana?.opened(); // (the board's line is the solution already: nothing to load)
   await board.setPlayer(gameAt(shownLine().slice(0, S.view ?? shownLine().length)).toMove);
   renderAll();
   runEngine();
@@ -1763,8 +1764,7 @@ const shownOver = () => {
   const line = shownLine(), g = gameAt(line.slice(0, S.view ?? line.length)), r = g.result();
   return r && { ...r, dragon: r.kind === 'road' && g.hasRoad(1) && g.hasRoad(2) };
 };
-const overText = (r) => !r.winner ? 'A draw' : r.dragon ? `${colorName(r.winner)} completed both roads at once, and the player who moved wins (the dragon clause)` : `${colorName(r.winner)} ${r.kind === 'road' ? 'made a road' : 'won on flats'}`;
-const overNote = (r) => `${overText(r)}. `
+const overNote = (r) => `${!r.winner ? 'A draw' : r.dragon ? `${colorName(r.winner)} completed both roads at once, and the player who moved wins (the dragon clause)` : `${colorName(r.winner)} ${r.kind === 'road' ? 'made a road' : 'won on flats'}`}. `
   + `Step back${finePointer.matches ? ' (←)' : ''} or click a move to explore.`;
 // A win outside the puzzle's line: proven by the search, or won on the board against an engine (play on).
 const slowWinText = (w) => {
@@ -1862,7 +1862,7 @@ const playOnUnratedText = (u) => u.why === 'tiltak' ? 'Not rated: Tiltak defende
 // dock's line is seen).
 const unratedNote = () => S.notCounted ? notCountedText() : uncheckedText() || (S.casualWhy === 'tiltak' ? 'Not rated: Tiltak defended.'
   : S.casual ? 'Not rated: you used a hint.' : '');
-const dockNoteText = () => [S.slowWin && slowWinText(S.slowWin) + '.', unratedNote(), !ana && shownOver() && 'Game over here. Step back with ◀ to explore.'].filter(Boolean).join(' ');
+const dockNoteText = (over = true) => [S.slowWin && slowWinText(S.slowWin) + '.', unratedNote(), over && shownOver() && 'Game over here. Step back with ◀ to explore.'].filter(Boolean).join(' ');
 // The feedback card (a live region). Returns whether Next puzzle should take keyboard focus once it is drawn.
 function renderFeedback(mood, delta) {
   const fb = $('#feedback');
@@ -2132,7 +2132,7 @@ function renderMoves(docked, delta, focusNext) {
     : `<span class="icon ${clean ? 'good' : 'bad'}" aria-hidden="true">${clean ? '✓' : '✗'}</span><b>${solvedTitle()}${delta}</b>`;
   const dockNote = notice ? esc(notice.body) : dockNoteText();
   if (ana && S.status === 'solved') {
-    ana.mount({ docked, head: dockHead, note: dockNote, urgent: !!notice });
+    ana.mount({ docked, head: dockHead, note: notice ? dockNote : dockNoteText(false), urgent: !!notice });
     if (focusNext || hadNext) nextBtn()?.focus();
     return;
   }
