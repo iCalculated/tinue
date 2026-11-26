@@ -13,7 +13,7 @@ import * as play from './syntaks.js';
 
 const workerURL = new URL('./syntaks/analysis-worker.js' + (import.meta.url.match(/\?v=[\w.]+/)?.[0] || ''), import.meta.url);
 // HANG: a search this long past its limit is stuck. DEAF: so is a worker that doesn't answer. SLOW: nodes/ms, twice running (a phone so slow ends several plies below the server), or once under VERY. FAILS: before
-// the page gives up. LONG: when a search's long part begins, and CALM: never so soon after a worker was ended in one (its
+// the page gives up. LONG: when a search's long part begins, and CALM: not so soon after a worker was ended in one (its
 // memory takes a moment to go). STALL: a download without a byte. WAIT: for play-on's own. RETRY, TRIES: after a failed one.
 const HANG = 4000, DEAF = 2000, SLOW = 150, VERY = 60, FAILS = 2, LONG = 380, CALM = 3000, STALL = 8000, WAIT = 60e3, RETRY = 60e3, TRIES = 3;
 
@@ -99,7 +99,9 @@ export function createLocal({ later, drop, now = () => performance.now(), get = 
   function post(r) {
     try {
       if (!worker) open();
-      tell({ type: 'go', id: r.id, tps: r.tps, halfKomi: Math.round(r.komi * 2), lines: r.lines, ms: r.ms, nodes: r.nodes, long: Math.max(LONG, Math.round(killed + CALM - now())) });
+      const long = Math.max(LONG, Math.round(killed + CALM - now())), ms = r.ms + long - LONG; // (made to wait, it still has all its time)
+      drop(r.t); r.t = later(() => { if (run === r) fail('syntaks worker: no answer'); }, ms + HANG);
+      tell({ type: 'go', id: r.id, tps: r.tps, halfKomi: Math.round(r.komi * 2), lines: r.lines, ms, nodes: r.nodes, long });
     } catch (e) { fail(String(e.message || e)); }
   }
   // play-on or a free game asks for the engine: its download alone
@@ -141,8 +143,7 @@ export function createLocal({ later, drop, now = () => performance.now(), get = 
     go({ tps, komi = 0, lines = 3, ms = 3400, nodes = 3e6 }, on) {
       end();
       cutLong();
-      const id = ++seq;
-      run = { id, tps, komi, lines, ms, nodes, ...on, t: later(() => { if (run?.id === id) fail('syntaks worker: no answer'); }, ms + HANG) };
+      run = { id: ++seq, tps, komi, lines, ms, nodes, ...on, t: null };
       post(run);
     },
     stop() {

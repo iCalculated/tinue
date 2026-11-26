@@ -14,7 +14,7 @@
 // the page ends with the worker. Its own bounds end it through the engine's clock.
 importScripts('./worker.js' + self.location.search);
 
-const CHUNKS = [50, 80, 110, 150], FIRST_DEPTH = 5, FIRST_MS = 100, EVERY = 100, DEEP = 24, MATE_MS = 1200;
+const CHUNKS = [50, 80, 110, 150], FIRST_DEPTH = 5, FIRST_MS = 100, EVERY = 100, DEEP = 24, MATE_MS = 1200, IDLE = 700;
 let job = null, running = false, booted = null, multipv = 1, heard = 0, onLine = null, skew = 0;
 const write = wasi.fd_write;
 wasi.fd_write = (...a) => { const r = write(...a); if (onLine) while (heard < lines.length) onLine(lines[heard++]); return r; };
@@ -32,13 +32,14 @@ function infoOf(line) {
 
 async function search(j) {
   const t0 = performance.now(), since = () => performance.now() - t0;
-  let nodes = 0, best = null, depth = 0, full = 0, posted = -1e9, kns = null, fresh = false;
+  let nodes = 0, shorts = 0, best = null, depth = 0, full = 0, posted = -1e9, kns = null, fresh = false;
   if (halfKomi !== j.halfKomi) { tei(`setoption name HalfKomi value ${j.halfKomi}`); tei('teinewgame 6'); halfKomi = j.halfKomi; }
   if (multipv !== j.lines) { tei(`setoption name MultiPV value ${j.lines}`); multipv = j.lines; }
   errs = [];
   tei(`position tps ${j.tps}`); // (one it can't parse is a warning only, and it would search the last one)
   if (errs.length) throw new Error('syntaks rejected the position: ' + errs[0]);
   for (let i = 0; job === j; i++) {
+    if (since() >= IDLE && j.long - since() > 10) { await new Promise((r) => setTimeout(r, 40)); continue; } // (the long one must wait: no work meanwhile)
     const by = new Map();
     let here = 0;
     const say = (type) => { fresh = false; posted = performance.now(); self.postMessage({ type, id: j.id, infos: best || [], depth, nodes: nodes + here, ms: Math.round(since()), kns }); };
@@ -55,7 +56,7 @@ async function search(j) {
     };
     const ended = () => {
       const mates = best?.map((x) => x.mate).filter((x) => x != null) || [];
-      return mates.length && (mates.length === best.length && depth >= 2 * Math.max(...mates.map(Math.abs)) || best[0].mate != null && depth >= 2 * Math.abs(best[0].mate) && since() >= MATE_MS) || depth >= DEEP && best[0].mate == null || nodes + here >= j.nodes;
+      return mates.length && (mates.length === best.length && depth >= 2 * Math.max(...mates.map(Math.abs)) || best[0].mate != null && depth >= 2 * Math.abs(best[0].mate) && since() >= MATE_MS) || depth >= DEEP && best[0].mate == null || nodes - shorts + here >= j.nodes;
     };
     const left = j.ms - since(), long = since() >= j.long && left > 2 * CHUNKS.at(-1);
     heard = 0;
@@ -72,10 +73,10 @@ async function search(j) {
     if (long) { // (from a clean hash: what the short ones left in it made the same depth less right)
       self.postMessage({ type: 'long', id: j.id, ms: left });
       tei('teinewgame 6'); tei(`position tps ${j.tps}`);
-      full = 0; // (and its own answer at the depth shown counts)
+      full = 0; shorts = nodes; // (its own answer at the depth shown counts, and only its own nodes)
     }
-    try { tei((long ? `go nodes ${Math.max(1, j.nodes - nodes)} movetime ` : 'go movetime ') + Math.max(10, Math.round(long ? left : Math.min(CHUNKS[Math.min(i, CHUNKS.length - 1)], left)))); } finally { onLine = null; }
-    take(long || j.ms - since() < 10 || nodes + here >= j.nodes);
+    try { tei((long ? `go nodes ${j.nodes} movetime ` : 'go movetime ') + Math.max(10, Math.round(long ? left : Math.min(CHUNKS[Math.min(i, CHUNKS.length - 1)], left)))); } finally { onLine = null; }
+    take(long || j.ms - since() < 10 || nodes - shorts + here >= j.nodes);
     nodes += here; here = 0;
     if (i === 2) kns = nodes / since(); // (how fast this machine is: later searches repeat work the hash already has)
     if (fresh && depth >= FIRST_DEPTH && performance.now() - posted >= EVERY) say('lines');

@@ -173,7 +173,7 @@ await test('the long search: a step ends it and its worker at once, no failure c
   await R.here(); R.at(6); await R.pass(500); R.msg({ type: 'lines', infos: abc, depth: 9 }); R.msg({ type: 'long', ms: 3000 }); await R.pass(500);
   const w = R.w(), g = R.gos().length;
   R.at(5); assert.ok(w.dead); await R.pass(500);
-  assert.equal(R.workers.length, 2); assert.equal(R.gos().length, g + 1); assert.ok(R.go().long > 2000 && R.go().long <= 3000, R.go().long);
+  assert.equal(R.workers.length, 2); assert.equal(R.gos().length, g + 1); assert.ok(R.go().long > 2000 && R.go().long <= 3000, R.go().long); assert.equal(R.go().ms - R.go().long, 3020, 'with all its time');
   R.at(4); await R.pass(500); assert.equal(R.workers.length, 2, 'the short ones hear a stop');
   await R.pass(3000); R.at(3); await R.pass(500); assert.equal(R.go().long, 380);
   R.msg({ type: 'long', ms: 3000 }); await R.pass(2900); R.at(2); await R.pass(500); assert.equal(R.workers.length, 2, 'nearly over');
@@ -348,13 +348,13 @@ await test('sets: whole ones only, deeper ones only, bounded lines never, a move
   assert.ok(!all.some((x) => /[def]/.test(x))); assert.ok(out.every((m) => m.ms > 3000 || m.depth === 6));
 });
 await test('the same depth searched again: the order shown stays', async () => {
-  const { out } = await script([[L(1, 8, 'a1'), L(2, 8, 'b1'), L(3, 8, 'c1'), 100], [L(1, 8, 'b1'), L(2, 8, 'a1'), L(3, 8, 'd1'), 150]], { long: 1e9 });
+  const { out } = await script([[L(1, 8, 'a1'), L(2, 8, 'b1'), L(3, 8, 'c1'), 100], [L(1, 8, 'b1'), L(2, 8, 'a1'), L(3, 8, 'd1'), 150]]);
   assert.ok(out.length > 1 && out.every((m) => m.infos.map((i) => i.pv[0]).join() === 'a1,b1,c1'));
 });
 await test('the long search: all the time left, from a clean hash, said first; its own answer at the depth shown counts, live; its bounds end it through the engine\'s clock', async () => {
   const short = [L(1, 8, 'a1'), L(2, 8, 'b1'), L(3, 8, 'c1'), 130];
   const { out, cmds } = await script([short, short, short, [L(1, 7, 'e1'), L(2, 7, 'f1'), L(3, 7, 'd1'), 300, L(1, 8, 'b1'), L(2, 8, 'a1'), L(3, 8, 'c1'), 300, L(1, 9, 'b2'), L(2, 9, 'b1'), L(3, 9, 'c1'), 2410]], { long: 380, ms: 3400 });
-  assert.deepEqual(cmds.slice(-3), ['teinewgame 6', 'position tps T', 'go nodes 2970000 movetime 3010']);
+  assert.deepEqual(cmds.slice(-3), ['teinewgame 6', 'position tps T', 'go nodes 3000000 movetime 3010']);
   const k = out.findIndex((m) => m.type === 'long');
   assert.deepEqual({ ...out[k] }, { type: 'long', id: 1, ms: 3010 });
   assert.deepEqual(out.slice(k + 1).map((m) => [m.type, m.depth, m.infos[0].pv[0]]), [['lines', 8, 'b1'], ['lines', 9, 'b2'], ['done', 9, 'b2']]);
@@ -407,6 +407,8 @@ else {
     cmds.length = 0; go(20, quiet, { ms: 1800, long: 380 });
     const r = await until((m) => m.id === 20 && m.type === 'done'); assert.ok(r.ms < 2300, r.ms); assert.equal(r.infos.length, 3);
     assert.ok(cmds.some((c) => /^go nodes/.test(c))); assert.ok(got.some((m) => m.type === 'long' && m.id === 20));
+    const c = cmds.length; go(24, quiet, { ms: 2200, long: 1600 }); await until((m) => m.id === 24 && m.type === 'done');
+    assert.ok(cmds.slice(c).filter((x) => x.startsWith('go')).length <= 9, 'no work while the long one waits');
     go(21, quiet, { ms: 6000, long: 380, nodes: 400000 }); assert.ok((await until((m) => m.id === 21 && m.type === 'done')).ms < 5000);
     const t = Date.now(); go(22, 'x6/x6/x6/x6/1,1,1,1,1,x/2,2,2,2,x2 1 6', { ms: 8000, long: 1 }); // (a mate seen in the long one: the engine's clock)
     const m = await until((x) => x.id === 22 && x.type === 'done'); assert.ok(m.infos[0].mate > 0); assert.ok(Date.now() - t < 3000);
