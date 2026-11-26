@@ -59,8 +59,8 @@ await test('6×6: runServer (Syntaks on the server) falls back to the solver, ne
   const src = fn('runServer');
   assert.doesNotMatch(src, /runTiltak\(|tiltak\./, 'no Tiltak from the 6×6 path');
   assert.match(src, /const fallback = \(\) => \{ if \(live\(\)\) runSolver\(s, key, plies\); \}/);
-  assert.match(view, /function search\(P\) \{\s*if \(syntaksBoard\(P\.size, P\.komi\)\) askServer\(P\);\s*else if \(tiltak\.supports\(P\.size, P\.komi\)\) runTiltak\(P\);\s*else runSolver\(P, false\);/);
-  assert.doesNotMatch(view.slice(view.indexOf('function askServer'), view.indexOf('function misses')), /[tT]iltak/, 'no Tiltak from the view\'s 6×6 path');
+  assert.match(view, /function search\(P\) \{\s*if \(syntaksBoard\(P\.size, P\.komi\)\) ask6\(P\);\s*else if \(tiltak\.supports\(P\.size, P\.komi\)\) runTiltak\(P\);\s*else runSolver\(P, false\);/);
+  assert.doesNotMatch(view.slice(view.indexOf('function ask6'), view.indexOf('function misses')), /[tT]iltak/, 'no Tiltak from the view\'s 6×6 path');
   assert.match(fn('runTiltak'), /if \(!tiltak\.supports\(S\.p\.size, S\.p\.komi \|\| 0\)\) \{ tiltak\.stop\(\); return runSolver\(/, 'runTiltak asks supports() first (false on 6×6)');
 });
 
@@ -90,7 +90,7 @@ await test('a miss that ends the game is a line, not a silence; every miss the l
   const ms = view.slice(view.indexOf('function misses'), view.indexOf('let tj = null'));
   assert.match(ms, /for \(const p of P\.pins\.filter\(\(x\) => x\.tags\.includes\('yours'\) && !e\.eng\.lines\.some\(\(l\) => l\.move === x\.move\)\)\) \{/);
   assert.match(ms, /const q = quickLine\(c, p\.move, P\.mover, P\.s\.x\.back\);\s*if \(q\) \{ e\.eng = \{ \.\.\.e\.eng, lines: \[\.\.\.e\.eng\.lines, q\] \}; got\(P\.key\); \} else ask \|\|= /);
-  assert.match(ms, /if \(!isCur\(P\) \|\| !on \|\| jobs\.has\(id\)\) return;\s+if \(wait\(\) > 0\) \{ startT = later\(send, wait\(\)\); return; \}/, 'never sent from a visit left');
+  assert.match(ms, /if \(!isCur\(P\) \|\| !on \|\| jobs\.has\(id\)\) return;[\s\S]*?\n\s+if \(wait\(\) > 0\) \{ startT = later\(send, wait\(\)\); return; \}/, 'never sent from a visit left');
   assert.match(view, /let cl = quickLine\(c, m, P\.mover, x\.back\);[^\n]*\n\s*if \(!cl\) \{/);
 });
 

@@ -11,16 +11,19 @@ import { noWinText } from './engine.js';
 import { fromSyntaks, fromTiltak, fromChild, endLine, quickLine, mergeLines, pickCandidates, pinnedAt, threatGroups, chipLabel, numberedPV, ptnParts,
   fitRows, childLine, parentLine, onlyLoss, betterEntry, roadThreats, arrowsFor, boardPlace, triesTree, shapesSvg, moveShape, lostLine } from './analysis.js';
 import { picture, pictureHTML } from './rush-look.js';
+import { createLocal } from './syntaks-analysis.js';
 
 // A step within QUICK ms of the last is one of a run: nothing is asked until STILL ms after its last. The server takes 30
-// new searches a minute from a player: at most BUDGET here, so it never has to refuse one.
-const QUICK = 400, STILL = 200, BUDGET = 24, MINUTE = 60e3, SWAP = 250, PVS = 12, STAY = { preventScroll: true };
+// new searches a minute from a player: at most BUDGET here, so it never has to refuse one. Syntaks here waits only NEAR. KEPT:
+// how long its worker stays with nothing to do (the page hidden, the engine off).
+const QUICK = 400, STILL = 200, NEAR = 80, KEPT = 10e3, MISS_MS = 1000, BUDGET = 24, MINUTE = 60e3, SWAP = 250, PVS = 12, STAY = { preventScroll: true };
 const TAG_WORDS = { puzzle: 'the puzzle’s move', yours: 'your move', played: 'played in the game' };
 const listAnd = (xs) => xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs.at(-1);
 
 export function createAnalysis(d) {
   const { board, engine, tiltak, esc, colorName } = d;
   const now = d.now || (() => performance.now()), later = d.later || ((f, ms) => setTimeout(f, ms)), drop = d.drop || ((t) => clearTimeout(t));
+  const local = d.local || createLocal({ later, drop }), doc = d.doc || globalThis.document;
   const off = !!d.store && d.store.get('anaEngine', true) === false;
   let on = !off;      // the engine switch (l), kept in this browser
   let cur = null;     // the position shown (posOf)
@@ -69,12 +72,14 @@ export function createAnalysis(d) {
     lastStep = now();
     drop(startT); drop(idleT); drop(paceT); paced = 0;
     if (tj && tj.key !== P.key) { tj = null; tiltak.stop(); }
+    if (here !== P.key) halt();
+    if (on) bring(P);
     if (P.over) { S.eng = null; S.lines = []; S.sol = null; draw(); idle(); return; }
     const e = entry(P.key);
     if (prev) inherit(prev, P, was, e);
     lastSwap = -1e9; // (the first other order may come at once)
     merge(); draw();
-    if (quick) startT = later(() => start(P), STILL); else start(P);
+    if (quick) startT = later(() => start(P), runsHere(P) ? NEAR : STILL); else start(P);
   }
   // What a neighbour already says of this position: the rest of the line whose first move was just played; or, a step
   // back, the move just taken back with what the position after it was worth.
@@ -109,7 +114,7 @@ export function createAnalysis(d) {
     const S = d.S(), P = cur, e = entry(P.key), eng = e.eng;
     const planned = syntaksBoard(P.size, P.komi) ? 'syntaks' : tiltak.supports(P.size, P.komi) ? 'tiltak' : 'solver';
     S.sol = e.sol || null;
-    S.eng = !on ? { thinking: false, src: null, lines: [] } : eng ? { ...eng, thinking: !eng.done && !eng.more && !eng.failed } : { thinking: true, src: planned, lines: [] };
+    S.eng = !on ? { thinking: false, src: null, lines: [] } : eng ? { ...eng, thinking: !eng.done && !eng.more && !eng.failed } : { thinking: true, src: planned, where: here === P.key ? 'browser' : null, lines: [] };
     const was = S.selUser ? S.lines[S.sel]?.move : null;
     const isLost = proofOf(P)?.kind === 'loss', as = (ls) => (isLost ? lost(P, ls) : ls);
     const lines = on ? fitRows(mergeLines(as(base(e)), S.sol, as(S.pins.filter((p) => !p.tags.includes('played'))).concat(S.pins.filter((p) => p.tags.includes('played'))), 3, (m) => canon(P.size, m)), ui?.docked ? 2 : 3) : [];
@@ -147,7 +152,7 @@ export function createAnalysis(d) {
     search(P);
   }
   function search(P) {
-    if (syntaksBoard(P.size, P.komi)) askServer(P);
+    if (syntaksBoard(P.size, P.komi)) ask6(P);
     else if (tiltak.supports(P.size, P.komi)) runTiltak(P);
     else runSolver(P, false);
   }
@@ -160,6 +165,42 @@ export function createAnalysis(d) {
       if (r) { e.sol = P.s.x.facts(r); got(P.key); if (shownAt(P.key) && e.eng?.done) idle(); }
       else if (shownAt(P.key) && !away()) later(() => { const C = shownAt(P.key); if (C) facts(C); }, 50); // (a newer request took its place)
     }, () => {});
+  }
+  // 6×6, Syntaks: in this browser once its engine is here (asked for at the first such puzzle analysed, never sooner), else
+  // the server: meanwhile, where it can't run, where it runs too slowly. A request already on its way is let answer.
+  function ask6(P) {
+    bring(P);
+    if (jobs.has(P.key) || !runsHere(P)) askServer(P); else askHere(P);
+  }
+  const bring = (P) => { if (syntaksBoard(P.size, P.komi) && local.status() === 'idle' && !doc?.hidden && local.supports(P.size, P.komi)) local.load().then(come, come); };
+  const canHere = (P) => local.status() === 'ready' && local.supports(P.size, P.komi) && !entry(P.key).noLocal, runsHere = (P) => canHere(P) && !local.slow();
+  // (its engine came, or never will: the position shown is searched here unless the server has it already)
+  function come() {
+    const P = cur;
+    if (!P || P.s !== d.S() || P.over || away()) return;
+    if (on && runsHere(P) && !jobs.has(P.key)) { drop(paceT); paced = 0; start(P); }
+    merge(); draw();
+  }
+  let here = null, freeT = null; // the key Syntaks is searching here
+  const halt = () => { here = null; local.stop(); };
+  const letGo = () => { halt(); drop(freeT); freeT = later(() => local.release(), KEPT); };
+  function askHere(P) {
+    const s = P.s, x = s.x, e = entry(P.key);
+    if (here === P.key || doc?.hidden || away() || s.status !== 'solved' || s.playOn || s.free) return;
+    here = P.key; drop(freeT);
+    if (shownAt(P.key)) { drop(paceT); paced = 0; merge(); draw(); }
+    const take = (done) => (r) => {
+      if (here !== P.key || e.eng?.done) return;
+      r = x.analysis(r);
+      const lines = r.lines.filter((l) => legalPrefix(P.g, [l.move]).length).map((l, i) => fromSyntaks(l, P.mover, i));
+      if (lines[0]?.move !== r.lines[0].move) return local.release(), fail();
+      if (done) here = null;
+      const eng = { src: 'syntaks', where: 'browser', lines, multipv: r.multipv, depth: r.depth, nodes: r.nodes, ms: r.ms, done };
+      keep(P, done && e.eng?.where && e.eng.depth > r.depth ? { ...e.eng, done } : eng); // (an earlier visit went deeper)
+      if (done && shownAt(P.key)) { misses(cur); idle(); }
+    };
+    const fail = () => { here = null; e.noLocal = true; const P2 = shownAt(P.key); if (P2 && on) askServer(P2); };
+    local.go({ tps: x.tps(P.g.toTPS(), P.komi), komi: P.komi, lines: 3 }, { onLines: take(false), onDone: take(true), onFail: fail });
   }
   const keep = (P, eng) => { const e = entry(P.key); e.eng = betterEntry(e.eng?.failed ? null : e.eng, eng); got(P.key); };
 
@@ -189,6 +230,7 @@ export function createAnalysis(d) {
     const w = wait();
     if (w > 0) { // out of budget: say so, and ask by itself when the minute opens
       if (pre || !isCur(P)) return;
+      if (canHere(P)) return askHere(P);
       paced = now() + w;
       const tick = () => { if (!isCur(P) || !on) return; if (now() < paced) { draw(); paceT = later(tick, 1000); return; } paced = 0; askServer(P); };
       drop(paceT); paceT = later(tick, Math.min(1000, w)); draw();
@@ -198,6 +240,7 @@ export function createAnalysis(d) {
     const failed = () => {
       const P2 = shownAt(P.key);
       if (!P2 || !on) return;
+      if (canHere(P2)) return askHere(P2);
       const again = !e.fails && now() - downAt > 30e3;
       e.fails = (e.fails || 0) + 1;
       if (again) { drop(paceT); paceT = later(() => { if (isCur(P2) && on) askServer(P2); }, 2000); return; }
@@ -216,7 +259,7 @@ export function createAnalysis(d) {
       idle();
     }, failed);
   }
-  // Your misses the server's lines don't have: each judged exactly first (quickLine: it ends the game, or hands over a win
+  // Your misses Syntaks's lines don't have: each judged exactly first (quickLine: it ends the game, or hands over a win
   // in 1: nothing to search); the first that needs a search gets one of its own, once you stay here a moment.
   function misses(P) {
     const e = entry(P.key);
@@ -233,12 +276,18 @@ export function createAnalysis(d) {
     const send = () => {
       const id = P.key + '|' + ask.move;
       if (!isCur(P) || !on || jobs.has(id)) return;
+      const add = (r) => { e.eng = { ...e.eng, lines: [...e.eng.lines, fromChild(P.s.x.answer(r), ask.move, P.mover)] }; got(P.key); idle(); };
+      if (runsHere(P)) {
+        if (here || doc?.hidden || away() || P.s.status !== 'solved') return;
+        here = P.key; drop(freeT);
+        const end = (r) => { if (here !== P.key) return; here = null; if (r) add(r); };
+        return local.go({ tps: P.s.x.tps(ask.c.toTPS(), P.komi), komi: P.komi, lines: 1, ms: MISS_MS }, { onLines() {}, onDone: end, onFail: () => end() });
+      }
       if (wait() > 0) { startT = later(send, wait()); return; }
       post(id, P.s.x.tps(ask.c.toTPS(), P.komi), P.komi, 1).then((r) => {
         if (r?.refused) { if (shownAt(P.key) && on) misses(cur); return; }
         if (r?.engine !== 'syntaks') return; // (busy: the solver's verdict stays)
-        e.eng = { ...e.eng, lines: [...e.eng.lines, fromChild(P.s.x.answer(r), ask.move, P.mover)] };
-        got(P.key); idle();
+        add(r);
       }, () => {});
     };
     startT = later(send, 400);
@@ -290,7 +339,8 @@ export function createAnalysis(d) {
   async function runSolver(P, down) {
     const r = d.fromEngine(P.s, await engine.analyze({ ...d.enginePos(P.plies), maxPlies: 9 }));
     if (!r || !shownAt(P.key)) return;
-    const win = r.kind === 'win' && r.pv?.length;
+    const win = r.kind === 'win' && r.pv?.length, part = entry(P.key).eng;
+    if (down && part?.where && !part.done) { part.done = true; return got(P.key); } // (what Syntaks found here before it failed)
     entry(P.key).eng = { src: 'solver', down, failed: down, done: !down, none: r.kind === 'none' ? noWinText(r, colorName(r.side)) : null,
       lines: win ? [{ move: r.pv[0], pv: r.pv, ev: { kind: 'win', n: Math.ceil(r.plies / 2), proven: true }, src: 'solver', tags: [] }] : [] };
     got(P.key);
@@ -303,7 +353,7 @@ export function createAnalysis(d) {
     if (d.prefetch === false) return;
     idleT = later(() => {
       const S = d.S();
-      if (!on || !cur || cur.s !== S || S.status !== 'solved' || globalThis.document?.hidden || away() || jobs.size || tj || (S.pre ||= new Set()).size > 1) return;
+      if (!on || !cur || cur.s !== S || S.status !== 'solved' || globalThis.document?.hidden || away() || jobs.size || tj || here || (S.pre ||= new Set()).size > 1) return;
       if (!cur.over && !entry(cur.key).sol) return; // (the solver's facts of the position shown first: they come back here)
       const line = d.officialLine(), server = syntaksBoard(S.p.size, S.p.komi || 0);
       for (const at of server && S.stepped ? [line.length - 1, S.hist.length] : [line.length - 1]) {
@@ -312,7 +362,7 @@ export function createAnalysis(d) {
         const P = posOf(line, at, false);
         if (P.over || entry(P.key).eng?.done) continue;
         facts(P);
-        if (server) askServer(P, true); else if (tiltak.supports(P.size, P.komi)) runTiltak(P);
+        if (server) { if (!runsHere(P)) askServer(P, true); } else if (tiltak.supports(P.size, P.komi)) runTiltak(P);
         return;
       }
     }, 300);
@@ -448,12 +498,18 @@ export function createAnalysis(d) {
   // (leaving the puzzle: nothing of it may go on or be drawn)
   function left() {
     leave();
+    drop(freeT); here = null; local.release();
     cur = null; tj = null; held = null; park = false; order = { path: null, moves: '' };
     for (const t of [startT, idleT, paceT, swapT]) drop(t);
     for (const c of jobs.values()) c.abort();
     jobs.clear();
   }
 
+  // Who says so, and where it ran.
+  function syntaksSrc(e) {
+    const s = d.SRC.syntaks?.(e.nodes ? ` (${e.nodes} nodes, ${Math.round(e.ms || 0)} ms)` : '') || '', load = local.status() === 'loading';
+    return (e.where ? s.replace('running on the puzzle server', 'running in your browser') : load ? s.replace('puzzle server', 'puzzle server; its engine (about 10 MB, once) is loading to run here') : s) + (load ? ' · loading' : '');
+  }
   // The panel's words for the position: its verdict, who says so, and White's chance (p; known: no more than a guess if not)
   function verdict() {
     const S = d.S(), P = cur, e = S.eng || {}, l1 = S.lines[0], busy = on && (e.thinking || e.more);
@@ -462,6 +518,7 @@ export function createAnalysis(d) {
     const pr = proofOf(P), ev = pr && !(pr.kind === 'win' && l1?.ev.kind === 'win' && l1.ev.n <= pr.n) ? pr : l1 && l1.ev.kind !== 'pending' && !onlyLoss(l1) ? l1.ev : entry(P.key).eng?.done ? null : entry(P.key).ev || null;
     const guess = l1?.prov || !l1, src = paced > now() ? `Syntaks in ${Math.ceil((paced - now()) / 1000)} s`
       : e.down ? `No answer <button type="button" class="link" data-retry>Retry</button>`
+      : e.src === 'syntaks' ? syntaksSrc(e) + (e.depth && !(ev?.kind === 'win' || ev?.kind === 'loss') ? ` · depth ${e.depth}` : '')
       : e.src === 'solver' ? d.SRC.solver('').replace('>solver<', '>Solver<') : (d.SRC[e.src]?.(e.nodes ? ` (${e.nodes} nodes, ${Math.round(e.ms || 0)} ms)` : '') || '') + (e.depth && !(ev?.kind === 'win' || ev?.kind === 'loss') ? ` · depth ${e.depth}` : ''); // (a mate's depth says nothing)
     if (!ev) return { vd: e.none ? (/inconclusive/i.test(e.none) ? 'No win found' : 'No forced win') : '…', p: null, src, busy };
     const who = (me) => colorName(me ? P.mover : 3 - P.mover), p = d.whiteChance(ev, P.mover);
@@ -660,7 +717,7 @@ export function createAnalysis(d) {
     on = v;
     d.store?.set('anaEngine', on);
     drop(startT); drop(idleT); drop(paceT); paced = 0; closePeek();
-    if (!on) { tj = null; tiltak.stop(); for (const c of jobs.values()) c.abort(); jobs.clear(); }
+    if (!on) { tj = null; tiltak.stop(); letGo(); for (const c of jobs.values()) c.abort(); jobs.clear(); }
     if (cur.over) return draw();
     merge(); draw();
     if (on) start(cur);
@@ -719,11 +776,18 @@ export function createAnalysis(d) {
     if (!act || (e.key === ' ' && t?.closest?.('button, a, select, summary'))) return;
     e.preventDefault(); act();
   }
+  // The page hidden: nothing runs here; back, what is shown goes on.
+  function seen() {
+    if (doc.hidden) return letGo();
+    if (on) drop(freeT);
+    if (cur && cur.s === d.S() && !cur.over && on) come();
+  }
   let listening = false, pressed = null;
   const release = () => { if (!held) return; held = null; if (peek) closePeek(); if (ui && cur && cur.s === d.S() && !cur.over) merge(); draw(); };
   function listen() {
     if (listening) return;
     listening = true;
+    doc.addEventListener('visibilitychange', seen);
     addEventListener('keydown', keydown);
     // the board turned (PTN Ninja's keys or ours): ninja.js has stored it by now
     addEventListener('message', (e) => { if (ui && e.source === board.iframe?.contentWindow && e.data?.action === 'SET_UI' && e.data.value?.boardTransform) queueMicrotask(() => drawArrows()); });
@@ -768,11 +832,11 @@ export function createAnalysis(d) {
       if (!was) { if (ui && !cur.over && on && !entry(cur.key).eng?.done) start(cur); return; }
       closePeek();
       for (const t of [startT, idleT, paceT]) drop(t);
-      paced = 0; tj = null; tiltak.stop();
+      paced = 0; tj = null; tiltak.stop(); halt(); local.release();
       for (const c of jobs.values()) c.abort();
       jobs.clear();
     }).observe($('#view-puzzle'), { attributes: true, attributeFilter: ['class'] });
   }
 
-  return { mount, show, opened, leave: left, click, explored, play, back, cache, setEngine };
+  return { mount, show, opened, leave: left, click, explored, play, back, cache, setEngine, seen };
 }

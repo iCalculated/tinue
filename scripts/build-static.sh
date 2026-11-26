@@ -88,10 +88,10 @@ mkdir -p "$OUT" && find "$OUT" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf
 cp public/index.html public/app.js public/api.js public/next.js public/board.js public/board-kit.js public/ninja.js public/board.css public/style.css public/engine.js public/engine-worker.js public/tiltak.js public/playon.js public/playon-copy.js public/defend.js public/freeplay.js public/busy.js public/lines.js public/settings.js public/prefsync.js public/ninja-look.js public/sound.js public/sound-lab.js public/outbox.js public/results.js public/pagesym.js public/rush.js public/rush-rules.js public/rush-look.js public/rush-theme.js public/syntaks.js public/analysis.js public/og.png public/apple-touch-icon.png public/icon-192.png public/icon-512.png public/icon-maskable-512.png public/manifest.webmanifest "$OUT/"
 # the analysis view and its stylesheet: app.js loads them only when the view is on (ANALYSIS), but names them either way, so they are
 # copied either way (the module check below follows app.js's new URL('./…'))
-cp public/analysis.css public/analysis-view.js "$OUT/"
+cp public/analysis.css public/analysis-view.js public/syntaks-analysis.js "$OUT/"
 mkdir -p "$OUT/vendor" && cp public/vendor/* "$OUT/vendor/" # lz-string's compressor (MIT, licence beside it): PTN Ninja links
 mkdir -p "$OUT/tiltak" && cp public/tiltak/worker.js public/tiltak/tiltak_wasm.js public/tiltak/tiltak_wasm_bg.wasm public/tiltak/NOTICE public/tiltak/COPYING "$OUT/tiltak/"
-mkdir -p "$OUT/syntaks" && cp public/syntaks/worker.js "$W" public/syntaks/NOTICE.txt "$OUT/syntaks/"
+mkdir -p "$OUT/syntaks" && cp public/syntaks/worker.js public/syntaks/analysis-worker.js "$W" public/syntaks/NOTICE.txt "$OUT/syntaks/"
 sed -i '' "s/^const ENGINE = '[^']*';/const ENGINE = '$(shasum -a 256 "$W" | cut -c1-12)';/" "$OUT/syntaks.js"
 cp LICENSE "$OUT/LICENSE.txt"
 cp shared/tak.js shared/themes.js shared/rating.js shared/glicko.js shared/pns.js shared/ptn.js shared/judge.js shared/sym.js "$OUT/shared/"

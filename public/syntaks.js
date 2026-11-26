@@ -13,7 +13,7 @@ import { syntaksBoard } from './shared/judge.js';
 // it across site deploys. build-static.sh stamps this with the wasm's own hash.
 const ENGINE = 'dev';
 const workerURL = new URL('./syntaks/worker.js' + (import.meta.url.match(/\?v=[\w.]+/)?.[0] || ''), import.meta.url);
-const wasmURL = new URL('./syntaks/syntaks.wasm?e=' + ENGINE, import.meta.url).href;
+export const wasmURL = new URL('./syntaks/syntaks.wasm?e=' + ENGINE, import.meta.url).href;
 
 // WebAssembly with SIMD (every current browser; Safari since 16.4): the smallest module using a v128 op.
 const SIMD = (() => {
