@@ -1535,7 +1535,11 @@ function slowSolve(canon, tMove, node) {
 
 // After the puzzle the board is free: play any legal move, for either side, from any position.
 async function openExploration() {
-  if (anaReady && !ana) { const s = S; await anaReady; if (S !== s) return; }
+  if (anaReady && !ana) { // (the view still on its way: production's row meanwhile, if it takes long)
+    const s = S, come = anaReady.then(() => true);
+    if (!(await Promise.race([come, new Promise((r) => setTimeout(r, 1500, false))]))) come.then(() => { if (ana && S === s && s.status === 'solved') { ana.opened(); renderAll(); runEngine(); } });
+    if (S !== s) return;
+  }
   await board.ui({ disableBoard: false, dropOnStray: true }); // roads are drawn only where one is complete (the board does that by itself)
   ana?.opened(); // (the board's line is the solution already: nothing to load)
   await board.setPlayer(gameAt(shownLine().slice(0, S.view ?? shownLine().length)).toMove);

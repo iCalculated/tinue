@@ -461,6 +461,14 @@ export function parentLine(l, move) {
 }
 // Whether a line says nothing of its position: a losing move carried up, the only one known.
 export const onlyLoss = (l) => !!l?.up && l.ev.kind === 'loss';
+// A line where every move is proven to lose: the answer that wins at once where there is one, else only that it loses (n 0:
+// "wins", how soon is not known), with the engine's own moves.
+export function lostLine(g, l, mover, back) {
+  const c = g.clone();
+  try { c.play(l.move); } catch { return {}; }
+  const q = quickLine(c, l.move, mover, back);
+  return q?.ev.kind === 'loss' ? { ev: q.ev, pv: q.pv, src: q.src, prov: false, up: false } : { ev: { kind: 'loss', n: 0, proven: true }, prov: false, up: false };
+}
 // Of two engine answers about one position, the one to keep: a finished one, then the deeper, then the one with more lines.
 export function betterEntry(a, b) {
   if (!a || !b) return a || b;
@@ -505,11 +513,13 @@ export function arrowsFor(lines, threats, sel, g) {
 // Where the squares are in the board's host (#board, as wide as 1): { top, ratio: the host's width over its height }. null:
 // a look whose place isn't known (3D, the tray at the side, outside labels), where nothing is drawn over the frame.
 // (PTN Ninja's layout, ninja-look.js frameBox: a 2.25 em row of flat counts over the squares, 1 em = 4.375% of the width.)
-export function boardPlace(look = {}, size = 6) {
+// w (the host's width, px): under 288 its frame is under 320, and PTN Ninja keeps 16 px on each side of its board, so that
+// the board is k of its usual size, about the same centre.
+export function boardPlace(look = {}, size = 6, w = 0) {
   const on = (k, d) => (k in look ? look[k] === true : d);
   if (on('board3D', false) || !on('verticalLayout', true) || on('moveNumber', false) || (on('axisLabels', true) && !on('axisLabelsSmall', true))) return null;
   const top = on('turnIndicator', true) ? 2.25 * 0.04375 : 0;
-  return { top, ratio: 1 / (top + 1 + 1 / size) };
+  return { top, ratio: 1 / (top + 1 + 1 / size), ...(w ? { k: Math.min(1, (w / 0.9 - 32) / w) } : { k: 1 }) };
 }
 // Your lines as a tree, by the ply they leave the solution at: Map(at -> [{ ptn, path: the moves from there to it, kids }]),
 // shared beginnings merged, in the order they were first played.

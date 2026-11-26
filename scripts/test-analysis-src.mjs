@@ -90,12 +90,12 @@ await test('a miss that ends the game is a line, not a silence; every miss the l
   const ms = view.slice(view.indexOf('function misses'), view.indexOf('let tj = null'));
   assert.match(ms, /for \(const p of P\.pins\.filter\(\(x\) => x\.tags\.includes\('yours'\) && !e\.eng\.lines\.some\(\(l\) => l\.move === x\.move\)\)\) \{/);
   assert.match(ms, /const q = quickLine\(c, p\.move, P\.mover, P\.s\.x\.back\);\s*if \(q\) \{ e\.eng = \{ \.\.\.e\.eng, lines: \[\.\.\.e\.eng\.lines, q\] \}; got\(P\.key\); \} else ask \|\|= /);
-  assert.match(ms, /if \(!isCur\(P\) \|\| !on \|\| jobs\.has\(id\) \|\| wait\(\) > 0\) return;/, 'never sent from a visit left');
+  assert.match(ms, /if \(!isCur\(P\) \|\| !on \|\| jobs\.has\(id\)\) return;\s+if \(wait\(\) > 0\) \{ startT = later\(send, wait\(\)\); return; \}/, 'never sent from a visit left');
   assert.match(view, /let cl = quickLine\(c, m, P\.mover, x\.back\);[^\n]*\n\s*if \(!cl\) \{/);
 });
 
 await test('the puzzle pins come from the tree (treePlies), not from how the played line ends', () => {
-  assert.match(view, /tree: d\.treePlies\(\)/);
+  assert.match(view, /const tree = d\.treePlies\(\), pins = over \? \[\] : pinnedAt\(\{[^;]* tree \}\);/);
   assert.ok(!/wins:/.test(view), 'no "ends in a win" shortcut');
   // treePlies on a puzzle with a play-on game won after one tree move pair: [left at Sb4, null], nothing after
   const make = new Function('S', 'gameAt', 'officialLine', 'pliesLeftOf', fn('treePlies') + '; return treePlies;');

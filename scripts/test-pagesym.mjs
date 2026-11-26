@@ -245,7 +245,7 @@ await test('app.js: one place orients (loadById), one boundary maps back, and th
   assert.match(view, /P\.s\.x\.tps\(ask\.c\.toTPS\(\), P\.komi\), P\.komi, 1\)/);
   assert.match(view, /tps = \(g\) => x\.tps\(g\.toTPS\(\), P\.komi\)/);
   for (const m of view.matchAll(/tiltak\.analyze\(\{ tps: ([^,]+)/g)) assert.match(m[1], /^tps\(/);
-  assert.match(view, /engine\.lines\(\{ \.\.\.d\.enginePos\(P\.plies\), pinned: P\.pins\.map\(\(p\) => P\.s\.x\.back\(p\.move\)\) \}\)\.then\(\(r\) => \{ if \(r\) \{ e\.sol = P\.s\.x\.facts\(r\);/);
+  assert.match(view, /engine\.lines\(\{ \.\.\.d\.enginePos\(P\.plies\), pinned: P\.pins\.map\(\(p\) => P\.s\.x\.back\(p\.move\)\) \}\)\.then\(\(r\) => \{\s+if \(r\) \{ e\.sol = P\.s\.x\.facts\(r\);/);
   assert.match(view, /d\.fromEngine\(P\.s, await engine\.analyze\(\{ \.\.\.d\.enginePos\(/);
   assert.ok(!/\bfetch\(/.test(view), 'the view asks the server only through serverAnalyze');
   for (const name of ['runEngine', 'runServer', 'runTiltak', 'runSolver']) {

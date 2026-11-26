@@ -9,12 +9,12 @@ import { legalPrefix } from './playon.js';
 import { moveSquares } from './lines.js';
 import { noWinText } from './engine.js';
 import { fromSyntaks, fromTiltak, fromChild, endLine, quickLine, mergeLines, pickCandidates, pinnedAt, threatGroups, chipLabel, numberedPV, ptnParts,
-  fitRows, childLine, parentLine, onlyLoss, betterEntry, roadThreats, arrowsFor, boardPlace, triesTree, shapesSvg, moveShape } from './analysis.js';
+  fitRows, childLine, parentLine, onlyLoss, betterEntry, roadThreats, arrowsFor, boardPlace, triesTree, shapesSvg, moveShape, lostLine } from './analysis.js';
 import { picture, pictureHTML } from './rush-look.js';
 
 // A step within QUICK ms of the last is one of a run: nothing is asked until STILL ms after its last. The server takes 30
 // new searches a minute from a player: at most BUDGET here, so it never has to refuse one.
-const QUICK = 400, STILL = 200, BUDGET = 24, MINUTE = 60e3, SWAP = 250, PVS = 12;
+const QUICK = 400, STILL = 200, BUDGET = 24, MINUTE = 60e3, SWAP = 250, PVS = 12, STAY = { preventScroll: true };
 const TAG_WORDS = { puzzle: 'the puzzle’s move', yours: 'your move', played: 'played in the game' };
 const listAnd = (xs) => xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs.at(-1);
 
@@ -39,11 +39,18 @@ export function createAnalysis(d) {
   const canon = (n, m) => { if (!canonG.has(n)) canonG.set(n, new Game(n)); return canonG.get(n).canon(m); };
   function posOf(line, at, onBranch) {
     const s = d.S(), plies = line.slice(0, at), g = d.gameAt(plies), over = g.result(), komi = s.p.komi || 0;
-    const pins = over ? [] : pinnedAt({ official: d.officialLine(), histLen: s.hist.length, at, onBranch, solver: s.solver, mover: g.toMove, misses: s.misses, tree: d.treePlies() });
-    return { s, plies, path: plies.join(' '), g, over, mover: g.toMove, size: s.p.size, komi, pins, key: [s.p.size, komi, s.p.sym || 0, g.toTPS()].join('|') };
+    const tree = d.treePlies(), pins = over ? [] : pinnedAt({ official: d.officialLine(), histLen: s.hist.length, at, onBranch, solver: s.solver, mover: g.toMove, misses: s.misses, tree });
+    // after a move of the puzzle's own line by its solver: the other side's proven loss (no search)
+    const left = !onBranch && !over && at > s.hist.length ? tree[at - 1 - s.hist.length] : null;
+    const lost = left > 1 && g.toMove !== s.solver ? { kind: 'loss', n: Math.ceil(left / 2) - 1, proven: true } : null;
+    return { lost, s, plies, path: plies.join(' '), g, over, mover: g.toMove, size: s.p.size, komi, pins, key: [s.p.size, komi, s.p.sym || 0, g.toTPS()].join('|') };
   }
   const isCur = (P) => cur === P && d.S() === P.s;
-  const got = (key) => { if (cur?.key === key && cur.s === d.S()) { merge(); draw(); } };
+  // The position shown, if it is this one (key): a search answers for the position, whichever visit began it.
+  const shownAt = (key) => (cur?.key === key && cur.s === d.S() ? cur : null);
+  const got = (key) => { if (shownAt(key)) { merge(); draw(); } };
+  // Another view on screen (Rush): nothing is asked for this one.
+  const away = () => !!globalThis.document?.querySelector('#view-puzzle')?.classList.contains('hidden');
 
   // ---------- the position on the board ----------
   // Called at every step (before the board is told) and at every redraw; the same position again only redraws.
@@ -57,6 +64,7 @@ export function createAnalysis(d) {
     const P = cur = posOf(line, at, !!(S.onBranch && S.branch && at > S.branch.at));
     S.evalKey = P.path; S.eval = P.over ? { kind: 'over', winner: P.over.winner, how: P.over.kind } : null;
     S.sel = 0; S.selUser = false; S.pins = P.pins; S.posG = P.over ? null : P.g;
+    if (prev) S.stepped = true;
     const quick = now() - lastStep < QUICK;
     lastStep = now();
     drop(startT); drop(idleT); drop(paceT); paced = 0;
@@ -64,30 +72,62 @@ export function createAnalysis(d) {
     if (P.over) { S.eng = null; S.lines = []; S.sol = null; draw(); idle(); return; }
     const e = entry(P.key);
     if (prev) inherit(prev, P, was, e);
+    lastSwap = -1e9; // (the first other order may come at once)
     merge(); draw();
     if (quick) startT = later(() => start(P), STILL); else start(P);
   }
   // What a neighbour already says of this position: the rest of the line whose first move was just played; or, a step
   // back, the move just taken back with what the position after it was worth.
   function inherit(prev, P, was, e) {
-    if (e.eng?.done) return;
     const a = prev.plies, b = P.plies, starts = (x, y) => x.length === y.length + 1 && y.every((m, i) => m === x[i]);
     let l = null;
-    if (starts(b, a)) { const from = was.find((x) => x.move === b.at(-1)); l = from && from.ev.kind !== 'pending' ? childLine(from) : null; }
-    else if (starts(a, b)) { const m = a.at(-1); l = prev.over ? { ...endLine(m, prev.over, P.mover), prov: true, up: true } : was[0] && !onlyLoss(was[0]) ? parentLine(was[0], m) : null; }
-    if (!l) return;
+    if (starts(b, a)) { const from = was.find((x) => x.move === b.at(-1)); l = from && from.ev.kind !== 'pending' ? childLine(from) : null; if (l?.ev.proven && l.ev.kind === 'loss') e.lost = l.ev; }
+    else if (starts(a, b)) { const m = a.at(-1), pr = proofOf(prev); l = pr ? parentLine({ ...was[0], ev: pr }, m) : prev.over ? { ...endLine(m, prev.over, P.mover), prov: true, up: true } : was[0] && !onlyLoss(was[0]) ? parentLine(was[0], m) : null; }
+    if (!l || e.eng?.done) return;
     if (!l.move) e.ev = l.ev;
     else if (!e.inh?.length || l.ev.proven || (l.depth ?? 0) >= (e.inh[0].depth ?? 0)) e.inh = [l, ...(e.inh || []).filter((x) => x.ev.proven && x.move !== l.move)];
   }
-  // S.lines (the rows), S.sol and S.eng from what is known of the position shown. A line you picked stays picked by its move.
+  // What is proven of the position itself, for its mover, whatever the lines say (a proof outranks an engine's estimate):
+  // our solver's wins in 1 and 2 and its tinuë, the puzzle's own line (P.lost), a proven win the move here was.
+  function proofOf(P) {
+    const e = entry(P.key), sol = e.sol, win = sol?.wins1?.length ? 1 : sol?.wins3?.length ? 2 : 0;
+    if (P.over) return null;
+    return win ? { kind: 'win', n: win, proven: true } : sol?.tinue ? { kind: 'loss', n: 1, proven: true } : P.lost || e.lost || null;
+  }
+  // Where every move is proven to lose, each line as such (lostLine): its quickest answer, worked out once a move.
+  function lost(P, lines) {
+    const e = entry(P.key), memo = e.lostBy ||= new Map();
+    return lines.map((l) => {
+      if (l.ev.kind === 'loss' && l.ev.proven) return l;
+      if (!memo.has(l.move)) memo.set(l.move, lostLine(P.g, l, P.mover, P.s.x.back));
+      return { ...l, ...memo.get(l.move) };
+    });
+  }
+  // S.lines (the rows: exactly what they show), S.sol and S.eng from what is known of the position shown. A line you picked
+  // stays picked by its move. Another order waits for the pointer, the preview and SWAP (keepRows).
   function merge() {
     const S = d.S(), P = cur, e = entry(P.key), eng = e.eng;
     const planned = syntaksBoard(P.size, P.komi) ? 'syntaks' : tiltak.supports(P.size, P.komi) ? 'tiltak' : 'solver';
     S.sol = e.sol || null;
     S.eng = !on ? { thinking: false, src: null, lines: [] } : eng ? { ...eng, thinking: !eng.done && !eng.more && !eng.failed } : { thinking: true, src: planned, lines: [] };
     const was = S.selUser ? S.lines[S.sel]?.move : null;
-    S.lines = on ? fitRows(mergeLines(base(e), S.sol, S.pins, 3, (m) => canon(P.size, m)), ui?.docked ? 2 : 3) : [];
+    const isLost = proofOf(P)?.kind === 'loss', as = (ls) => (isLost ? lost(P, ls) : ls);
+    const lines = on ? fitRows(mergeLines(as(base(e)), S.sol, as(S.pins.filter((p) => !p.tags.includes('played'))).concat(S.pins.filter((p) => p.tags.includes('played'))), 3, (m) => canon(P.size, m)), ui?.docked ? 2 : 3) : [];
+    S.lines = on ? keepRows(P.path, S.lines || [], lines) : [];
     S.sel = was == null ? 0 : Math.max(0, S.lines.findIndex((l) => l.move === was));
+  }
+  // The rows as they were, where another order may not show yet, with any empty ones filled; held or previewed, the lines
+  // themselves stay as well (a click plays what is under it).
+  let order = { path: null, moves: '' };
+  function keepRows(path, was, next) {
+    const frozen = peek || held?.path === path, moves = next.map((l) => l.move).join(' ');
+    if (ui && order.path === path && was.length && (frozen || (moves !== order.moves && now() - lastSwap < SWAP))) {
+      if (!frozen) { drop(swapT); swapT = later(() => { if (cur && !cur.over) got(cur.key); }, SWAP); }
+      const at = (m) => next.find((l) => l.move === m), kept = was.map((l) => (!frozen && at(l.move)) || l);
+      next = [...kept, ...next.filter((l) => !kept.some((k) => k.move === l.move))].slice(0, Math.max(was.length, next.length));
+    } else if (order.path === path && was.length && !(moves + ' ').startsWith(order.moves + ' ')) lastSwap = now();
+    order = { path, moves: next.map((l) => l.move).join(' ') };
+    return next;
   }
   // The engine's lines, or while its search is shallower than what a neighbour handed on, that first; a proof handed on always.
   function base(e) {
@@ -99,7 +139,7 @@ export function createAnalysis(d) {
 
   // ---------- asking ----------
   function start(P) {
-    if (!isCur(P)) return;
+    if (!isCur(P) || away()) return;
     if (on || P.s.thr) facts(P);
     if (!on) return;
     const e = entry(P.key);
@@ -116,7 +156,10 @@ export function createAnalysis(d) {
   function facts(P) {
     const e = entry(P.key);
     if (e.sol && P.pins.every((p) => e.sol.pinned && p.move in e.sol.pinned)) return;
-    engine.lines({ ...d.enginePos(P.plies), pinned: P.pins.map((p) => P.s.x.back(p.move)) }).then((r) => { if (r) { e.sol = P.s.x.facts(r); got(P.key); } }, () => {});
+    engine.lines({ ...d.enginePos(P.plies), pinned: P.pins.map((p) => P.s.x.back(p.move)) }).then((r) => {
+      if (r) { e.sol = P.s.x.facts(r); got(P.key); if (shownAt(P.key) && e.eng?.done) idle(); }
+      else if (shownAt(P.key) && !away()) later(() => { const C = shownAt(P.key); if (C) facts(C); }, 50); // (a newer request took its place)
+    }, () => {});
   }
   const keep = (P, eng) => { const e = entry(P.key); e.eng = betterEntry(e.eng?.failed ? null : e.eng, eng); got(P.key); };
 
@@ -127,16 +170,19 @@ export function createAnalysis(d) {
   const wait = () => { while (sent.length && sent[0] <= now() - MINUTE) sent.shift(); return Math.max(heldTo - now(), sent.length < BUDGET ? 0 : sent[0] + MINUTE - now()); };
   const read = async (r) => { const b = await r.json(); return r.status === 429 ? { refused: +r.headers?.get?.('retry-after') || 10 } : b; };
   function post(id, tps, komi, lines) {
-    const go = () => {
-      const ctl = new AbortController();
+    const ctl = new AbortController(), mine = () => jobs.get(id) === ctl, go = () => {
       jobs.set(id, ctl); sent.push(now());
-      return d.serverAnalyze(tps, komi, lines, ctl, read).then((r) => { jobs.delete(id); if (r?.refused) heldTo = now() + r.refused * 1000; return r; },
-        (err) => { if (jobs.get(id) === ctl) jobs.delete(id); if (ctl.signal.aborted) return { gone: true }; throw err; });
+      return d.serverAnalyze(tps, komi, lines, ctl, read).then((r) => { if (mine()) jobs.delete(id); if (r?.refused) heldTo = now() + r.refused * 1000; return r; },
+        (err) => { if (mine()) jobs.delete(id); if (ctl.signal.aborted) return { gone: true }; throw err; });
     };
     if (jobs.size < 2) return go();
     const old = [...jobs.keys()].find((k) => !k.startsWith(cur?.key)) ?? jobs.keys().next().value;
-    jobs.get(old).abort(); jobs.delete(old);
-    return new Promise((r) => later(r, 80)).then(() => cur && id.startsWith(cur.key) ? go() : { gone: true }); // (the server counts it until it hears)
+    jobs.get(old).abort(); jobs.delete(old); jobs.set(id, ctl);
+    return new Promise((r) => later(r, 80)).then(() => { // (the server counts it until it hears)
+      if (mine() && on && cur && id.startsWith(cur.key) && !away()) return go();
+      if (mine()) jobs.delete(id);
+      return { gone: true };
+    });
   }
   function askServer(P, pre = false) {
     if (jobs.has(P.key)) return;
@@ -150,21 +196,23 @@ export function createAnalysis(d) {
     }
     const e = entry(P.key), x = P.s.x;
     const failed = () => {
-      if (!isCur(P)) return;
+      const P2 = shownAt(P.key);
+      if (!P2 || !on) return;
       const again = !e.fails && now() - downAt > 30e3;
       e.fails = (e.fails || 0) + 1;
-      if (again) { drop(paceT); paceT = later(() => { if (isCur(P) && on) askServer(P); }, 2000); return; }
+      if (again) { drop(paceT); paceT = later(() => { if (isCur(P2) && on) askServer(P2); }, 2000); return; }
       downAt = now(); e.fails = 0;
-      runSolver(P, true);
+      runSolver(P2, true);
     };
     post(P.key, x.tps(P.g.toTPS(), P.komi), P.komi, 3).then((r) => {
       if (r.gone) return;
-      if (r.refused) { if (isCur(P) && on) askServer(P); return; }
+      const P2 = shownAt(P.key);
+      if (r.refused) { if (P2 && on) askServer(P2); return; }
       r = x.analysis(r);
       if (r?.engine !== 'syntaks') return failed();
       e.fails = 0; downAt = -1e9;
       keep(P, { src: 'syntaks', lines: (r.lines ?? [r]).map((l, i) => fromSyntaks(l, P.mover, i)), multipv: !!r.multipv, depth: r.depth, ms: r.ms, done: true });
-      if (isCur(P)) misses(P);
+      if (P2) misses(P2);
       idle();
     }, failed);
   }
@@ -182,15 +230,18 @@ export function createAnalysis(d) {
     }
     if (!ask) return;
     drop(startT);
-    startT = later(() => {
+    const send = () => {
       const id = P.key + '|' + ask.move;
-      if (!isCur(P) || !on || jobs.has(id) || wait() > 0) return;
+      if (!isCur(P) || !on || jobs.has(id)) return;
+      if (wait() > 0) { startT = later(send, wait()); return; }
       post(id, P.s.x.tps(ask.c.toTPS(), P.komi), P.komi, 1).then((r) => {
-        if (r?.engine !== 'syntaks') return; // (busy or refused: the solver's verdict stays)
+        if (r?.refused) { if (shownAt(P.key) && on) misses(cur); return; }
+        if (r?.engine !== 'syntaks') return; // (busy: the solver's verdict stays)
         e.eng = { ...e.eng, lines: [...e.eng.lines, fromChild(P.s.x.answer(r), ask.move, P.mover)] };
         got(P.key); idle();
       }, () => {});
-    }, 400);
+    };
+    startT = later(send, 400);
   }
   // Tiltak in this browser (never on 6×6: tiltak.js supports): line 1 streamed, painted at most every 250 ms, then a short
   // search of each candidate (its runner-ups seen in the stream, the solver's wins, your miss): 2 on a mouse, 1 on a phone.
@@ -201,7 +252,7 @@ export function createAnalysis(d) {
     const job = tj = { key: P.key }, mine = () => tj === job, x = P.s.x, tps = (g) => x.tps(g.toTPS(), P.komi), runnerUps = [];
     let painted = 0;
     const part = (r, more) => ({ src: 'tiltak', lines: [fromTiltak(r, P.mover)], depth: r.depth, nodes: r.nodes, ms: r.timeMs, ...more });
-    const fail = () => { if (mine()) { tj = null; if (isCur(P)) runSolver(P, true); } };
+    const fail = () => { if (mine()) { tj = null; const P2 = shownAt(P.key); if (P2 && on) runSolver(P2, true); } };
     tiltak.analyze({ tps: tps(P.g), size: P.size, komi: P.komi, ms: 2000, onInfo: (r) => {
       if (!mine()) return;
       r = x.answer(r);
@@ -215,7 +266,7 @@ export function createAnalysis(d) {
       r = r && x.answer(r);
       if (!r || (!r.pv?.length && r.winProb == null)) return fail();
       const e = entry(P.key), l1 = fromTiltak(r, P.mover);
-      const cands = pickCandidates({ line1: l1.move, solver: e.sol, pinned: P.pins, runnerUps, max: d.finePointer.matches ? 2 : 1 });
+      const cands = pickCandidates({ line1: l1.move, solver: e.sol, pinned: shownAt(P.key)?.pins ?? P.pins, runnerUps, max: d.finePointer.matches ? 2 : 1 });
       const eng = e.eng = part(r, { more: cands.length > 0 });
       got(P.key);
       for (const m of cands) {
@@ -238,7 +289,7 @@ export function createAnalysis(d) {
   // Boards neither engine plays, and failures (down: the header says so): the solver's forced-win line, 9 plies.
   async function runSolver(P, down) {
     const r = d.fromEngine(P.s, await engine.analyze({ ...d.enginePos(P.plies), maxPlies: 9 }));
-    if (!r || !isCur(P)) return;
+    if (!r || !shownAt(P.key)) return;
     const win = r.kind === 'win' && r.pv?.length;
     entry(P.key).eng = { src: 'solver', down, failed: down, done: !down, none: r.kind === 'none' ? noWinText(r, colorName(r.side)) : null,
       lines: win ? [{ move: r.pv[0], pv: r.pv, ev: { kind: 'win', n: Math.ceil(r.plies / 2), proven: true }, src: 'solver', tags: [] }] : [] };
@@ -246,15 +297,16 @@ export function createAnalysis(d) {
     if (!down) idle();
   }
   // Nothing asked for a moment: the positions you are likeliest to go to next (the one before the last move, then the
-  // puzzle's first; only the first with Tiltak, which is this machine's own processor).
+  // puzzle's first, once you have stepped; only the first with Tiltak, which is this machine's own processor).
   function idle() {
     drop(idleT);
     if (d.prefetch === false) return;
     idleT = later(() => {
       const S = d.S();
-      if (!on || !cur || cur.s !== S || S.status !== 'solved' || globalThis.document?.hidden || jobs.size || tj || (S.pre ||= new Set()).size > 1) return;
+      if (!on || !cur || cur.s !== S || S.status !== 'solved' || globalThis.document?.hidden || away() || jobs.size || tj || (S.pre ||= new Set()).size > 1) return;
+      if (!cur.over && !entry(cur.key).sol) return; // (the solver's facts of the position shown first: they come back here)
       const line = d.officialLine(), server = syntaksBoard(S.p.size, S.p.komi || 0);
-      for (const at of server ? [line.length - 1, S.hist.length] : [line.length - 1]) {
+      for (const at of server && S.stepped ? [line.length - 1, S.hist.length] : [line.length - 1]) {
         if (at < 0 || S.pre.has(at)) continue;
         S.pre.add(at);
         const P = posOf(line, at, false);
@@ -299,7 +351,22 @@ export function createAnalysis(d) {
     const S = d.S(), full = [...line.slice(0, at), ...moves];
     const end = moves.length === 1 && S.loadedKey === line.slice(0, at).join(' ') && board.cur === at && board.snaps?.length === at + 1;
     if (end) { S.loadedKey = full.join(' '); board.append(moves[0]); }
-    return go(full);
+    if (end || moves.length > 1) return go(full);
+    // (one move from inside the board's line: the line up to here first, unseen, then the move as a step)
+    const key = full.join(' '), still = () => d.S() === S && cur?.path === key;
+    enter(full); show();
+    const to = d.shownLine();
+    if (to.length > full.length) { // (a line the board may not have)
+      if (S.loadedKey !== to.join(' ')) { S.loadedKey = null; if (!await d.showLine(to, at)) return; await board._drawn; }
+      if (!still()) return;
+      await d.showLine(to, full.length);
+    } else {
+      S.loadedKey = null;
+      if (!await d.showLine(line.slice(0, at), at) || !still()) return;
+      S.loadedKey = key;
+      await board.append(moves[0]);
+    }
+    if (d.S() === S) d.afterExplore();
   }
   // Back to where your line left the solution (not its end, a finished game where no move can be played).
   function back() {
@@ -361,6 +428,8 @@ export function createAnalysis(d) {
       d.fitDock();
       const dock = q('.dock');
       if (dock && typeof ResizeObserver === 'function') { ui.ro = new ResizeObserver(() => d.fitDock()); ui.ro.observe(dock); }
+      if (typeof ResizeObserver === 'function') { ui.roB = new ResizeObserver(() => { ui.w = $('#board').clientWidth; drawArrows(); }); ui.roB.observe($('#board')); }
+      ui.w = $('#board').clientWidth;
       if (focus) q(`[data-step="${focus}"]`)?.focus();
       if (cur?.s === S && !cur.over) merge();
     }
@@ -371,7 +440,7 @@ export function createAnalysis(d) {
   function leave() {
     if (!ui) return;
     closePeek();
-    ui.gauge.remove(); ui.ov.remove(); ui.ro?.disconnect();
+    ui.gauge.remove(); ui.ov.remove(); ui.ro?.disconnect(); ui.roB?.disconnect();
     ui = null;
     $('#view-puzzle').classList.remove('ana-on');
     $('.ana-keys')?.close();
@@ -379,7 +448,7 @@ export function createAnalysis(d) {
   // (leaving the puzzle: nothing of it may go on or be drawn)
   function left() {
     leave();
-    cur = null; tj = null;
+    cur = null; tj = null; held = null; park = false; order = { path: null, moves: '' };
     for (const t of [startT, idleT, paceT, swapT]) drop(t);
     for (const c of jobs.values()) c.abort();
     jobs.clear();
@@ -388,12 +457,12 @@ export function createAnalysis(d) {
   // The panel's words for the position: its verdict, who says so, and White's chance (p; known: no more than a guess if not)
   function verdict() {
     const S = d.S(), P = cur, e = S.eng || {}, l1 = S.lines[0], busy = on && (e.thinking || e.more);
-    if (P.over) return { vd: P.over.winner ? `${colorName(P.over.winner)} won` : 'Draw', p: P.over.winner ? +(P.over.winner === 1) : 0.5, solid: true };
+    if (P.over) return { vd: P.over.winner ? `${colorName(P.over.winner)} won` : 'Draw', p: P.over.winner ? +(P.over.winner === 1) : 0.5, solid: true, said: P.over.winner ? `${colorName(P.over.winner)} won` : 'Draw' };
     if (!on) return { vd: 'Engine off', p: null, src: '' };
-    const ev = l1 && l1.ev.kind !== 'pending' && !onlyLoss(l1) ? l1.ev : S.sol?.tinue ? { kind: 'loss', n: 1, proven: true } : entry(P.key).eng?.done ? null : entry(P.key).ev || null;
+    const pr = proofOf(P), ev = pr && !(pr.kind === 'win' && l1?.ev.kind === 'win' && l1.ev.n <= pr.n) ? pr : l1 && l1.ev.kind !== 'pending' && !onlyLoss(l1) ? l1.ev : entry(P.key).eng?.done ? null : entry(P.key).ev || null;
     const guess = l1?.prov || !l1, src = paced > now() ? `Syntaks in ${Math.ceil((paced - now()) / 1000)} s`
       : e.down ? `No answer <button type="button" class="link" data-retry>Retry</button>`
-      : e.src === 'solver' ? d.SRC.solver('').replace('>solver<', '>Solver<') : (d.SRC[e.src]?.(e.nodes ? ` (${e.nodes} nodes, ${Math.round(e.ms || 0)} ms)` : '') || '') + (e.depth ? ` · depth ${e.depth}` : '');
+      : e.src === 'solver' ? d.SRC.solver('').replace('>solver<', '>Solver<') : (d.SRC[e.src]?.(e.nodes ? ` (${e.nodes} nodes, ${Math.round(e.ms || 0)} ms)` : '') || '') + (e.depth && !(ev?.kind === 'win' || ev?.kind === 'loss') ? ` · depth ${e.depth}` : ''); // (a mate's depth says nothing)
     if (!ev) return { vd: e.none ? (/inconclusive/i.test(e.none) ? 'No win found' : 'No forced win') : '…', p: null, src, busy };
     const who = (me) => colorName(me ? P.mover : 3 - P.mover), p = d.whiteChance(ev, P.mover);
     const vd = ev.kind === 'win' ? `${who(true)} wins in ${ev.n}` : ev.kind === 'loss' ? `${who(false)} wins${ev.n ? ` in ${ev.n}` : ''}`
@@ -409,7 +478,7 @@ export function createAnalysis(d) {
     return sol.tinue ? { moves, short: `Tinuë by ${them}: ${moves.join(' ')}`, long: `${them} has tinuë: ${listAnd(moves)}.` }
       : { moves, short: `Tak by ${them}: ${moves.join(' ')}`, long: `${them} threatens a road: ${listAnd(moves)}.` };
   }
-  let held = false, peek = null; // a pointer down on the rows; the preview open: the rows wait
+  let held = null, peek = null; // a pointer down on the rows ({ path }, the position it went down on); the preview open: the rows wait (keepRows)
   function draw() {
     const S = d.S();
     if (!ui || ui.S !== S || cur?.s !== S || S.evalKey !== cur.path) return;
@@ -423,7 +492,9 @@ export function createAnalysis(d) {
       const st = ui.urgent ? ui.note : t ? `<span class="${t.moves.length ? 'threat' : ''}">${esc(t.short)}</span>` : ui.note || (cur.over ? '' : !on ? 'Engine off' : v.src);
       html(ui.st, st || ''); attr(ui.st, 'title', ui.st.textContent);
     }
-    if (v.solid && v.said && ui.saidFor !== cur.path) { ui.saidFor = cur.path; text(ui.say, v.said); }
+    // (emptied at a new position and said a moment later, so equal words are announced again)
+    if (ui.sayAt !== cur.path) { ui.sayAt = cur.path; ui.saidFor = null; text(ui.say, ''); }
+    if (v.solid && v.said && ui.saidFor !== cur.path) { const u = ui, at = ui.saidFor = cur.path; later(() => { if (ui === u && u.sayAt === at) text(u.say, verdict().said || ''); }, 60); }
     drawGauge(v);
     drawRows();
     drawArrows(t);
@@ -441,14 +512,19 @@ export function createAnalysis(d) {
     css(g, 'top', (place ? 100 * place.top * place.ratio : 0).toFixed(3) + '%'); css(g, 'height', (place ? 100 * place.ratio : 100).toFixed(3) + '%');
     attr(g, 'aria-label', v.p == null ? 'Not evaluated' : `White’s chances: ${Math.round(v.p * 100)}%`);
   }
-  // The rows: same boxes always. Another order is shown at most every SWAP ms; none while a pointer is down on them.
-  let drawn = { path: null, order: '' };
+  // The rows: same boxes always, S.lines as merge left it (what they show is what a click plays).
+  // The keyboard's place in them: where its button goes, the row's first move, or line 1's, or Forward, and back to line 1's
+  // first move when one comes (park).
+  let park = false;
+  const inRows = () => document.activeElement?.closest?.('.eng.ana .ana-row') || null;
+  function refocus(was) {
+    const pv0 = (r) => (r && !r.pv[0].hidden ? r.pv[0] : null), a = document.activeElement, fwd = document.querySelector('#moves [data-step="next"]');
+    if (was && (a.hidden || a.disabled || a === document.body)) { const b = pv0(ui.rows.find((r) => r.el === was)) || pv0(ui.rows[0]); if (b) b.focus(STAY); else { fwd?.focus(STAY); park = true; } }
+    else if (park && a !== fwd) park = false;
+    else if (park && pv0(ui.rows[0])) { park = false; ui.rows[0].pv[0].focus(STAY); }
+  }
   function drawRows() {
-    if (held || peek) return;
-    const S = d.S(), P = cur, order = S.lines.map((l) => l.move).join(' ');
-    if (drawn.path === P.path && drawn.order !== order && now() - lastSwap < SWAP) { drop(swapT); swapT = later(() => { draw(); }, SWAP); return; }
-    if (drawn.order !== order || drawn.path !== P.path) lastSwap = now();
-    drawn = { path: P.path, order };
+    const S = d.S(), P = cur, focused = inRows();
     const keyed = d.finePointer.matches, e = S.eng || {};
     const msgs = P.over ? [d.overText(), `Step back (${keyed ? '←' : '◀'}) to explore`] : on && !S.lines.length && e.none ? ['No forced win found'] : [];
     ui.rows.forEach((r, i) => {
@@ -469,17 +545,20 @@ export function createAnalysis(d) {
       hide(r.tag, !tag); if (tag) { text(r.tag, tag); cls(r.tag, 'tag ' + tag); }
       hide(r.msg, !msgs[i]); text(r.msg, msgs[i] || '');
     });
+    refocus(focused);
   }
   // The marks over PTN Ninja's frame (which draws none of its own), where the board's place in it is known; else line 1's squares.
   function drawArrows(t = threats()) {
     const S = d.S();
     if (!ui || cur?.s !== S || S.evalKey !== cur.path) return;
-    const place = boardPlace(board.look, cur.size), M = board.frameM?.(), lines = S.lines;
+    const place = boardPlace(board.look, cur.size, ui.w), M = board.frameM?.(), lines = S.lines;
     const list = cur.over || onlyLoss(lines[0]) && !t ? [] : arrowsFor(lines, t?.moves, peek ? peek.L : S.sel, cur.g), over = place && M;
     html(ui.ov, over ? shapesSvg(list, cur.size, M) : '');
     if (over) {
       attr(ui.ov, 'viewBox', `0 0 ${cur.size} ${cur.size}`);
-      css(ui.ov, 'top', (100 * place.top * place.ratio).toFixed(3) + '%'); css(ui.ov, 'height', (100 * place.ratio).toFixed(3) + '%');
+      const k = place.k, pc = (x) => (100 * x).toFixed(3) + '%'; // (k < 1: a small frame, whose board stands in from its edges)
+      css(ui.ov, 'top', pc((1 - k) / 2 + k * place.top * place.ratio)); css(ui.ov, 'height', pc(k * place.ratio));
+      css(ui.ov, 'left', pc((1 - k) / 2)); css(ui.ov, 'width', pc(k));
     }
     board.shapes?.(over || !lines[0] || onlyLoss(lines[0]) ? [] : [{ role: 'best', sqs: moveSquares(lines[0].move) }]);
   }
@@ -545,7 +624,7 @@ export function createAnalysis(d) {
   // ---------- the preview: a still board after a line's move ----------
   let peekEl = null, peekT = null, eat = false, lastXY = '';
   function openPeek(L, k, x) {
-    const S = d.S(), pv = legalPrefix(d.gameAt(cur.plies), peek ? peek.pv : S.lines[L]?.pv) || [];
+    const S = d.S(), pv = legalPrefix(d.gameAt(cur.plies), S.lines[L]?.pv) || [];
     if (k >= pv.length || (peek && peek.L === L && peek.k === k)) return;
     const g = cur.g.clone(), n = g.size;
     let shape = null;
@@ -559,7 +638,10 @@ export function createAnalysis(d) {
       + (ui.docked ? `<b>${esc(numberedPV(pv, cur.g.ply)[k].num || '')} ${esc(pv[k])}</b>` : '');
     const box = ui.scroll.getBoundingClientRect(), top = ui.eng.getBoundingClientRect().top;
     if (ui.docked || box.width < 240 || innerWidth <= 860) Object.assign(peekEl.style, { left: Math.max(8, Math.min(innerWidth - 176, (x ?? innerWidth / 2) - 84)) + 'px', top: '', bottom: innerHeight - ($('#moves .dock')?.getBoundingClientRect().top ?? top) + 8 + 'px' });
-    else Object.assign(peekEl.style, { left: box.left + (box.width - 224) / 2 + 'px', top: box.top + 'px', bottom: '' });
+    else { // over the list, on the side of it where the current move isn't
+      const m = ui.scroll.querySelector('.mv.cur')?.getBoundingClientRect(), w = peekEl.offsetWidth, right = box.right - w;
+      Object.assign(peekEl.style, { left: (!m || m.right + 6 <= right ? right : Math.min(box.left, m.left - 6 - w)) + 'px', top: box.top + 'px', bottom: '' });
+    }
     for (const r of ui.rows) r.pv.forEach((b, i) => b.classList.toggle('on', r === ui.rows[L] && i === k));
     drawArrows();
   }
@@ -569,7 +651,7 @@ export function createAnalysis(d) {
     peek = null; peekEl?.remove(); peekEl = null;
     if (!ui) return;
     for (const r of ui.rows) for (const b of r.pv) b.classList.remove('on');
-    if (redraw) draw();
+    if (redraw) { if (cur && !cur.over) merge(); draw(); }
   }
   const pvAt = (el) => { const b = el?.closest?.('.eng.ana [data-pv]'); return b ? b.dataset.pv.split('.').map(Number) : null; };
 
@@ -594,6 +676,8 @@ export function createAnalysis(d) {
     const S = d.S(), t = ev.target;
     if (!ui || S.status !== 'solved') return false;
     if (eat) { eat = false; return true; }
+    const onPath = pressed; pressed = null;
+    if (ev.detail && t.closest('.ana-row') && onPath != null && onPath !== cur.path) return true; // (pressed on another position's row)
     const L = (() => { const r = t.closest('[data-line]'); return r ? +r.dataset.line : null; })();
     if (t.closest('[data-act2="back"]')) back();
     else if (t.closest('[data-thr]')) toggleThreats();
@@ -601,7 +685,7 @@ export function createAnalysis(d) {
     else if (t.closest('[data-retry]')) { const e = entry(cur.key); e.eng = null; e.fails = 0; downAt = -1e9; merge(); draw(); start(cur); }
     else if (t.closest('[data-x]')) { const [at, first] = t.closest('[data-x]').dataset.x.split('|'); forget(+at, first); }
     else if (t.closest('[data-t]')) go(nodes[+t.closest('[data-t]').dataset.t]);
-    else if (t.closest('[data-pv]')) { closePeek(); d.playPV(...pvAt(t)); }
+    else if (t.closest('[data-pv]')) { const at = pvAt(t), kb = inRows(); closePeek(); d.playPV(...at); if (kb && ui) toFirst(); }
     else if (t.closest('.ana-st')) t.closest('.ana-st').classList.toggle('open');
     else if (L != null && S.lines[L]) {
       if (L === S.sel && t.closest('.chip')) d.playPV(L, 0);
@@ -609,6 +693,8 @@ export function createAnalysis(d) {
     } else return L != null;
     return true;
   }
+  // (Enter again steps further along: line 1's first move, or Forward until there is one)
+  function toFirst() { const b = ui.rows[0].pv[0]; if (!b.hidden) b.focus(STAY); else { document.querySelector('#moves [data-step="next"]')?.focus(STAY); park = true; } }
   const KEYS = [['← →', 'a move back or forward (Shift: half a move)'], ['↑ ↓', 'the first position, the last'], ['l', 'engine on or off'], ['Space', 'play the engine’s best move'], ['x', 'the opponent’s road threats'],
     ['f', 'turn the board'], ['n', 'next puzzle'], ['Esc', 'back to the solution']];
   function help() {
@@ -633,7 +719,8 @@ export function createAnalysis(d) {
     if (!act || (e.key === ' ' && t?.closest?.('button, a, select, summary'))) return;
     e.preventDefault(); act();
   }
-  let listening = false;
+  let listening = false, pressed = null;
+  const release = () => { if (!held) return; held = null; if (peek) closePeek(); if (ui && cur && cur.s === d.S() && !cur.over) merge(); draw(); };
   function listen() {
     if (listening) return;
     listening = true;
@@ -648,7 +735,7 @@ export function createAnalysis(d) {
       lastXY = e.clientX + ',' + e.clientY;
       if (touch(e)) {
         if (!down) return;
-        if (!peek) { if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) { drop(peekT); down = null; held = false; } return; }
+        if (!peek) { if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) { drop(peekT); down = null; release(); } return; }
         const at = pvAt(document.elementFromPoint(e.clientX, down.y));
         if (at && at[0] === peek.L) openPeek(...at, e.clientX);
         return;
@@ -659,20 +746,33 @@ export function createAnalysis(d) {
       drop(peekT); peekT = later(() => openPeek(...at), 60);
     });
     mv.addEventListener('pointerdown', (e) => {
-      eat = false;
-      if (!ui || !e.target.closest('.ana-row')) return;
-      held = true;
+      eat = false; pressed = null;
+      if (!ui || !e.target.closest('.ana-row') || !cur) return;
+      held = { path: cur.path }; pressed = cur.path;
       if (!touch(e)) return closePeek();
       const at = pvAt(e.target);
       down = { x: e.clientX, y: e.clientY };
       if (at) { drop(peekT); peekT = later(() => { if (down) { openPeek(...at, e.clientX); if (peek) eat = true; } }, 250); }
     });
-    const up = () => { down = null; if (!held) return; held = false; later(() => { if (peek) closePeek(); draw(); }, 0); };
+    const up = () => { down = null; drop(peekT); if (held) later(release, 0); };
     for (const k of ['pointerup', 'pointercancel']) addEventListener(k, up);
     mv.addEventListener('pointerleave', (e) => { if (!touch(e)) closePeek(true); });
     mv.addEventListener('contextmenu', (e) => { if (e.target.closest('.ana-row') && matchMedia('(pointer: coarse)').matches) e.preventDefault(); });
     for (const k of ['scroll', 'blur']) addEventListener(k, () => closePeek(true));
+    // another view (Rush) and back: nothing runs meanwhile
+    let was = away();
+    new MutationObserver(() => {
+      if (away() === was) return;
+      was = !was;
+      if (!cur || cur.s !== d.S()) return;
+      if (!was) { if (ui && !cur.over && on && !entry(cur.key).eng?.done) start(cur); return; }
+      closePeek();
+      for (const t of [startT, idleT, paceT]) drop(t);
+      paced = 0; tj = null; tiltak.stop();
+      for (const c of jobs.values()) c.abort();
+      jobs.clear();
+    }).observe($('#view-puzzle'), { attributes: true, attributeFilter: ['class'] });
   }
 
-  return { mount, show, opened, leave: left, click, explored, play, back, cache };
+  return { mount, show, opened, leave: left, click, explored, play, back, cache, setEngine };
 }
