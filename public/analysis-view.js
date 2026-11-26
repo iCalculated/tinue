@@ -16,14 +16,14 @@ import { createLocal } from './syntaks-analysis.js';
 // A step within QUICK ms of the last is one of a run: nothing is asked until STILL ms after its last. The server takes 30
 // new searches a minute from a player: at most BUDGET here, so it never has to refuse one. Syntaks here waits only NEAR. KEPT:
 // how long its worker stays with nothing to do (the page hidden, the engine off).
-const QUICK = 400, STILL = 200, NEAR = 80, KEPT = 10e3, MISS_MS = 1000, BUDGET = 24, MINUTE = 60e3, SWAP = 250, PVS = 12, STAY = { preventScroll: true };
+const QUICK = 400, STILL = 200, NEAR = 80, KEPT = 10e3, MISS_MS = 1000, BUDGET = 24, MINUTE = 60e3, SWAP = 250, SAY = 1200, PVS = 12, STAY = { preventScroll: true };
 const TAG_WORDS = { puzzle: 'the puzzle’s move', yours: 'your move', played: 'played in the game' };
 const listAnd = (xs) => xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs.at(-1);
 
 export function createAnalysis(d) {
   const { board, engine, tiltak, esc, colorName } = d;
   const now = d.now || (() => performance.now()), later = d.later || ((f, ms) => setTimeout(f, ms)), drop = d.drop || ((t) => clearTimeout(t));
-  const local = d.local || createLocal({ later, drop }), doc = d.doc || globalThis.document;
+  const local = d.local || createLocal({ later, drop, now }), doc = d.doc || globalThis.document;
   const off = !!d.store && d.store.get('anaEngine', true) === false;
   let on = !off;      // the engine switch (l), kept in this browser
   let cur = null;     // the position shown (posOf)
@@ -114,7 +114,7 @@ export function createAnalysis(d) {
     const S = d.S(), P = cur, e = entry(P.key), eng = e.eng;
     const planned = syntaksBoard(P.size, P.komi) ? 'syntaks' : tiltak.supports(P.size, P.komi) ? 'tiltak' : 'solver';
     S.sol = e.sol || null;
-    S.eng = !on ? { thinking: false, src: null, lines: [] } : eng ? { ...eng, thinking: !eng.done && !eng.more && !eng.failed } : { thinking: true, src: planned, where: here === P.key ? 'browser' : null, lines: [] };
+    S.eng = !on ? { thinking: false, src: null, lines: [] } : eng ? { ...eng, thinking: !eng.done && !eng.more && !eng.failed } : { thinking: true, src: planned, where: here === P.key || planned === 'syntaks' && runsHere(P) && !jobs.has(P.key) ? 'browser' : null, lines: [] };
     const was = S.selUser ? S.lines[S.sel]?.move : null;
     const isLost = proofOf(P)?.kind === 'loss', as = (ls) => (isLost ? lost(P, ls) : ls);
     const lines = on ? fitRows(mergeLines(as(base(e)), S.sol, as(S.pins.filter((p) => !p.tags.includes('played'))).concat(S.pins.filter((p) => p.tags.includes('played'))), 3, (m) => canon(P.size, m)), ui?.docked ? 2 : 3) : [];
@@ -280,8 +280,8 @@ export function createAnalysis(d) {
       if (runsHere(P)) {
         if (here || doc?.hidden || away() || P.s.status !== 'solved') return;
         here = P.key; drop(freeT);
-        const end = (r) => { if (here !== P.key) return; here = null; if (r) add(r); };
-        return local.go({ tps: P.s.x.tps(ask.c.toTPS(), P.komi), komi: P.komi, lines: 1, ms: MISS_MS }, { onLines() {}, onDone: end, onFail: () => end() });
+        const end = (f) => (r) => { if (here !== P.key) return; here = null; f(r); };
+        return local.go({ tps: P.s.x.tps(ask.c.toTPS(), P.komi), komi: P.komi, lines: 1, ms: MISS_MS }, { onLines() {}, onDone: end(add), onFail: end(() => { e.noLocal = true; send(); }) });
       }
       if (wait() > 0) { startT = later(send, wait()); return; }
       post(id, P.s.x.tps(ask.c.toTPS(), P.komi), P.komi, 1).then((r) => {
@@ -438,6 +438,19 @@ export function createAnalysis(d) {
   // (each writes only what differs, so nothing is laid out or announced for nothing)
   const text = (el, t) => { if (el && el._t !== t) { el._t = t; el.textContent = t; } };
   const html = (el, h) => { if (el && el._t !== h) { el._t = h; el.innerHTML = h; } };
+  // (who says so: its link stays the same element, as its title and the depth after it change several times a second)
+  const credit = (el, h) => {
+    if (!el || el._t === h) return;
+    el._t = h;
+    const t = document.createElement('template'), a = el.firstChild;
+    t.innerHTML = h;
+    const b = t.content.firstChild;
+    if (a?.nodeName !== 'A' || b?.nodeName !== 'A' || a.getAttribute('href') !== b.getAttribute('href')) return el.replaceChildren(t.content);
+    for (const x of b.attributes) attr(a, x.name, x.value);
+    text(a, b.textContent);
+    while (a.nextSibling) a.nextSibling.remove();
+    b.remove(); el.append(t.content);
+  };
   const hide = (el, h) => { if (el && el.hidden !== h) el.hidden = h; };
   const attr = (el, k, v) => { if (el && el.getAttribute(k) !== String(v)) el.setAttribute(k, v); };
   const css = (el, k, v) => { if (el && el.style[k] !== v) el.style[k] = v; };
@@ -540,18 +553,22 @@ export function createAnalysis(d) {
     const S = d.S();
     if (!ui || ui.S !== S || cur?.s !== S || S.evalKey !== cur.path) return;
     const v = verdict(), t = threats();
-    if (ui.vd) { text(ui.vd, v.vd); html(ui.src, cur.over ? '' : v.src); cls(ui.prog, 'ana-prog' + (v.busy && !(paced > now()) ? ' on' : '')); }
+    if (ui.vd) { text(ui.vd, v.vd); credit(ui.src, cur.over ? '' : v.src); cls(ui.prog, 'ana-prog' + (v.busy && !(paced > now()) ? ' on' : '')); }
     attr(ui.sw, 'aria-checked', on);
     attr(ui.thr, 'aria-pressed', !!S.thr);
     if (ui.thr.disabled !== !!cur.over) ui.thr.disabled = !!cur.over;
     if (ui.thrP) { text(ui.thrP, t?.short || ''); attr(ui.thrP, 'title', t?.long || ''); cls(ui.thrP, 'threat ana-thr' + (t && !t.moves.length ? ' none' : '')); }
     if (ui.st) { // (the phone's one line: what matters most)
       const st = ui.urgent ? ui.note : t ? `<span class="${t.moves.length ? 'threat' : ''}">${esc(t.short)}</span>` : ui.note || (cur.over ? '' : !on ? 'Engine off' : v.src);
-      html(ui.st, st || ''); attr(ui.st, 'title', ui.st.textContent);
+      credit(ui.st, st || ''); attr(ui.st, 'title', ui.st.textContent);
     }
     // (emptied at a new position and said a moment later, so equal words are announced again)
-    if (ui.sayAt !== cur.path) { ui.sayAt = cur.path; ui.saidFor = null; text(ui.say, ''); }
-    if (v.solid && v.said && ui.saidFor !== cur.path) { const u = ui, at = ui.saidFor = cur.path; later(() => { if (ui === u && u.sayAt === at) text(u.say, verdict().said || ''); }, 60); }
+    // Said once it is final, or after SAY where it isn't yet; then again only if the final words differ.
+    if (ui.sayAt !== cur.path) { ui.sayAt = cur.path; ui.saidFor = null; drop(ui.sayT); ui.sayT = null; text(ui.say, ''); }
+    if (v.solid && v.said && ui.saidFor !== v.said) {
+      const u = ui, at = cur.path, final = !v.busy || v.ev?.proven, say = () => { u.sayT = null; if (ui !== u || u.sayAt !== at || cur?.path !== at) return; const w = verdict(); if (w.solid && w.said) text(u.say, u.saidFor = w.said); };
+      if (final) { drop(u.sayT); u.sayT = later(say, 60); u.saidFor = v.said; } else if (u.saidFor == null && u.sayT == null) u.sayT = later(say, SAY);
+    }
     drawGauge(v);
     drawRows();
     drawArrows(t);

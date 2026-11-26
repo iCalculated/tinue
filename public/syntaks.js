@@ -25,8 +25,10 @@ let worker = null, readyP = null, state = 'idle', seq = 0;
 const waiting = new Map(); // id -> { resolve, reject }
 export const status = () => state; // 'idle' | 'loading' | 'ready' | 'failed'
 
+export const beforeLoad = new Set(); // called as the engine is first asked for (another download of the same file gives way)
 export function load() {
   if (readyP) return readyP;
+  for (const f of beforeLoad) f();
   state = 'loading';
   readyP = new Promise((resolve, reject) => {
     const w = worker = new Worker(workerURL);

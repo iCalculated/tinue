@@ -5,14 +5,17 @@
 //   const local = createLocal({ later, drop });
 //   if (local.supports(6, 2)) await local.load();   // the only thing that downloads
 //   local.go({ tps, komi, lines: 3, ms, nodes }, { onLines, onDone, onFail });   // replaces the search running
-//   local.stop();      // that search says no more
+//   local.stop();      // that search says no more, and ends (a short search at most runs on)
 //   local.release();   // and its worker and memory go (go makes another)
 // onLines and onDone get the server's answer (server/syntaks.js shape: White's view), with kns on the last.
 import { canonPTN } from './shared/ptn.js';
 import * as play from './syntaks.js';
 
 const workerURL = new URL('./syntaks/analysis-worker.js' + (import.meta.url.match(/\?v=[\w.]+/)?.[0] || ''), import.meta.url);
-const HANG = 4000, SLOW = 60, FAILS = 2; // a search this long past its limit is stuck; nodes/ms; failures before the page gives up
+// HANG: a search this long past its limit is stuck. DEAF: so is a worker that doesn't answer. SLOW: nodes/ms, twice running (a phone so slow ends several plies below the server), or once under VERY. FAILS: before
+// the page gives up. LONG: when a search's long part begins, and CALM: never so soon after a worker was ended in one (its
+// memory takes a moment to go). STALL: a download without a byte. WAIT: for play-on's own. RETRY, TRIES: after a failed one.
+const HANG = 4000, DEAF = 2000, SLOW = 150, VERY = 60, FAILS = 2, LONG = 380, CALM = 3000, STALL = 8000, WAIT = 60e3, RETRY = 60e3, TRIES = 3;
 
 // Engine numbers are the side to move's; the page speaks from White's side, as the server does.
 export function shape({ infos, depth, nodes, ms }, tps, lines) {
@@ -29,65 +32,125 @@ export function shape({ infos, depth, nodes, ms }, tps, lines) {
   return r;
 }
 
-async function download() {
-  const res = await fetch(play.wasmURL);
+// Its bytes are watched: none for STALL and it is given up. (A stuck request would also hold up play-on's own for the same
+// file: the browser's cache makes the second wait for the first.) What came stays in the browser's cache where it can resume.
+export async function download(signal, moving) {
+  const res = await fetch(play.wasmURL, { signal });
   if (!res.ok) throw new Error('syntaks.wasm: HTTP ' + res.status);
-  return WebAssembly.compileStreaming && (res.headers.get('content-type') || '').includes('wasm') ? WebAssembly.compileStreaming(res) : WebAssembly.compile(await res.arrayBuffer());
+  moving();
+  const body = res.body?.pipeThrough && typeof TransformStream === 'function' ? res.body.pipeThrough(new TransformStream({ transform(x, c) { moving(); c.enqueue(x); } })) : res.body;
+  const wasm = (res.headers.get('content-type') || '').includes('wasm'), seen = body ? new Response(body, { headers: { 'content-type': wasm ? 'application/wasm' : 'application/octet-stream' } }) : res;
+  return WebAssembly.compileStreaming && wasm ? WebAssembly.compileStreaming(seen) : WebAssembly.compile(await seen.arrayBuffer());
 }
 
-export function createLocal({ later, drop, get = download, spawn = () => new Worker(workerURL), engine = play, nav = globalThis.navigator || {} }) {
-  let state = 'idle', loading = null, module = null, worker = null, run = null, seq = 0, fails = 0, slow = false;
+export function createLocal({ later, drop, now = () => performance.now(), get = download, spawn = () => new Worker(workerURL), engine = play, nav = globalThis.navigator || {} }) {
+  let state = 'idle', loading = null, tries = 0, again = -1e9, stuckT = null, cut = null, yielded = false;
+  let module = null, worker = null, run = null, seq = 0, fails = 0, slow = false, lag = 0;
+  let sent = 0, deafT = null, longTo = 0, killed = -1e9; // messages sent; unheard for DEAF; when the long search running ends; a worker last ended in one
   const end = () => { if (run) drop(run.t); run = null; };
-  function release() {
-    end();
+  const hears = () => { drop(deafT); deafT = null; };
+  function away() { // the worker, not the search
+    hears(); longTo = 0;
     if (worker) { worker.onmessage = worker.onerror = null; worker.terminate(); worker = null; }
   }
-  // Any failure, the worker's or a search's: its instance isn't trusted again.
-  function fail(why) {
+  function release() { end(); away(); }
+  // Any failure, the worker's or a search's: its instance isn't trusted again. One of a search left: the search running
+  // now begins again on another.
+  function fail(why, stale = false) {
     const r = run;
-    release();
-    if (++fails >= FAILS) { state = 'failed'; module = null; }
+    away();
+    if (++fails >= FAILS) { state = 'failed'; module = null; } else if (stale && r) return post(r);
+    end();
     r?.onFail(new Error(why));
+  }
+  // Told something, a worker answers at once, or after one short search. (Late timers: a sleep, a busy page; it gets one more.)
+  const tell = (m) => {
+    worker.postMessage({ ...m, n: ++sent });
+    if (deafT == null) listen();
+  };
+  function listen(more) { const w = worker; deafT = later(() => { if (worker !== w) return; if (!more) return listen(true); fail('syntaks worker: silent'); }, more ? 500 : DEAF); }
+  // In a long search nothing is heard: the worker is ended, unless it is about to stop by itself.
+  function cutLong() {
+    if (!worker || longTo - now() < 150) return;
+    killed = now();
+    away();
   }
   function open() {
     const w = worker = spawn();
     w.onerror = (e) => { if (worker === w) fail('syntaks worker: ' + (e.message || 'failed')); };
     w.onmessage = ({ data }) => {
-      if (worker !== w || data.type === 'ready') return;
-      if (data.type === 'error' && data.id == null) return fail(data.error);
+      if (worker !== w) return;
+      if (data.type !== 'heard' || data.n === sent) hears(); else { hears(); listen(); }
+      if (data.type === 'ready' || data.type === 'heard') return;
+      if (data.type === 'error') return fail(data.error, data.id != null && data.id !== run?.id);
+      if (data.type === 'long') { // (begun before it heard of the next: that one gets another worker)
+        longTo = now() + data.ms;
+        if (data.id !== run?.id) { const r = run; cutLong(); if (r && !worker) post(r); }
+        return;
+      }
       if (data.id !== run?.id) return; // (a search left)
-      if (data.type === 'error') return fail(data.error);
       const r = run, done = data.type === 'done';
       if (done && !data.infos.length) return fail('syntaks gave no evaluation');
-      if (done) { end(); if (data.kns != null) slow = data.kns < SLOW; }
+      if (done) { longTo = 0; end(); if (data.kns != null) { lag = data.kns < SLOW ? lag + 1 : 0; slow = lag > 1 || data.kns < VERY; } }
       (done ? r.onDone : r.onLines)(shape(data, r.tps, r.lines), data.kns);
     };
     w.postMessage({ type: 'init', module });
   }
+  function post(r) {
+    try {
+      if (!worker) open();
+      tell({ type: 'go', id: r.id, tps: r.tps, halfKomi: Math.round(r.komi * 2), lines: r.lines, ms: r.ms, nodes: r.nodes, long: Math.max(LONG, Math.round(killed + CALM - now())) });
+    } catch (e) { fail(String(e.message || e)); }
+  }
+  // play-on or a free game asks for the engine: its download alone
+  engine.beforeLoad?.add(() => { if (cut) { yielded = true; cut.abort(); } });
+  const until = (p, ms) => new Promise((ok, no) => { const t = later(() => no(new Error('syntaks.wasm: still loading elsewhere')), ms); p.then((x) => { drop(t); ok(x); }, (e) => { drop(t); no(e); }); });
+  async function fetched() {
+    // (play-on fetching it now: then the browser's cache answers)
+    if (engine.status() === 'loading') await until(engine.load().catch(() => {}), WAIT);
+    yielded = false;
+    const c = cut = new AbortController(), moving = () => { drop(stuckT); if (cut === c) stuckT = later(() => c.abort(), STALL); };
+    moving();
+    try {
+      return await new Promise((ok, no) => { c.signal.addEventListener('abort', () => no(new Error('syntaks.wasm: stopped'))); get(c.signal, moving).then(ok, no); });
+    } catch (e) {
+      drop(stuckT); cut = null;
+      if (!yielded) throw e;
+    } finally { drop(stuckT); if (cut === c) cut = null; }
+    await null;
+    return fetched();
+  }
   return {
-    // Not where data is to be saved, or on a phone with little memory (an instance is 88 MB): the server answers there.
-    supports: (size, komi) => state !== 'failed' && engine.supports(size, komi) && !nav.connection?.saveData && !/2g/.test(nav.connection?.effectiveType || '') && !(nav.deviceMemory < 2),
+    // Asked for nowhere data is to be saved, nor on a phone with little memory (an instance is 88 MB): the server answers
+    // there. Once it is here, the connection doesn't matter.
+    supports: (size, komi) => state !== 'failed' && engine.supports(size, komi) && (state !== 'idle' || !nav.connection?.saveData && !/2g/.test(nav.connection?.effectiveType || '') && !(nav.deviceMemory < 2) && now() >= again),
     status: () => state, // 'idle' | 'loading' | 'ready' | 'failed'
     slow: () => slow,    // too slow here to be asked first
     busy: () => !!run,
+    // A download that fails is asked for again at a later step, a minute on, then four; three in all.
     load() {
       if (loading) return loading;
       state = 'loading';
-      // (play-on fetching it now: then the browser's cache answers)
-      loading = (engine.status() === 'loading' ? engine.load().catch(() => {}) : Promise.resolve()).then(get).then((m) => { module = m; state = 'ready'; }, (e) => { state = 'failed'; throw e; });
-      loading.catch(() => {});
-      return loading;
+      const p = loading = fetched().then((m) => { module = m; state = 'ready'; }, (e) => {
+        loading = null; state = ++tries < TRIES ? 'idle' : 'failed'; again = now() + RETRY * 4 ** (tries - 1);
+        throw e;
+      });
+      p.catch(() => {});
+      return p;
     },
-    go({ tps, komi = 0, lines = 3, ms = 3000, nodes = 3e6 }, on) {
+    go({ tps, komi = 0, lines = 3, ms = 3400, nodes = 3e6 }, on) {
       end();
+      cutLong();
       const id = ++seq;
-      run = { id, tps, lines, ...on, t: later(() => { if (run?.id === id) fail('syntaks worker: no answer'); }, ms + HANG) };
-      try {
-        if (!worker) open();
-        worker.postMessage({ type: 'go', id, tps, halfKomi: Math.round(komi * 2), lines, ms, nodes });
-      } catch (e) { fail(String(e.message || e)); }
+      run = { id, tps, komi, lines, ms, nodes, ...on, t: later(() => { if (run?.id === id) fail('syntaks worker: no answer'); }, ms + HANG) };
+      post(run);
     },
-    stop() { if (!run) return; end(); worker?.postMessage({ type: 'stop' }); },
+    stop() {
+      if (!run) return;
+      end();
+      cutLong();
+      if (worker) try { tell({ type: 'stop' }); } catch (e) { fail(String(e.message || e)); }
+    },
     release,
   };
 }
