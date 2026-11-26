@@ -1,14 +1,14 @@
-// The analysis page's engine plumbing in app.js, at source level (app.js runs only in a browser): a position's old
-// lines and arrows go before anything is awaited, and no answer is written for a position no longer shown.
+// The analysis after a puzzle: production's engine row in app.js at source level (app.js runs only in a browser), and the
+// analysis view (public/analysis-view.js): its asking half run against fakes with a clock, its drawing at source level.
+// No answer is written for a position no longer shown; what the rate limit allows is asked, and a refusal is never "down".
 //   node scripts/test-analysis-src.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { threatGroups, mergeLines, chipLabel, numberedPV, ptnParts } from '../public/analysis.js';
-import { moveSquares } from '../public/lines.js';
+import { createAnalysis } from '../public/analysis-view.js';
 import { Game } from '../shared/tak.js';
 
 let n = 0;
-const test = (name, fn) => { fn(); n++; console.log('ok', name); };
+const test = async (name, fn) => { await fn(); n++; console.log('ok', name); };
 const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 // Code only: comments (which may name what the code must not do) are dropped before the checks.
 const code = (src) => src.replace(/(^|\s)\/\/[^\n]*/g, '$1');
@@ -21,11 +21,12 @@ function fn(name) {
   for (let k = j; k < app.length; k++) { if (app[k] === '{') d++; else if (app[k] === '}' && --d === 0) return code(app.slice(i, k + 1)); }
   throw new Error(name);
 }
-const ENGINE = ['runEngine', 'runServer', 'runTiltak', 'runSolver', 'setLines', 'paintShapes'];
+const view = code(readFileSync(new URL('../public/analysis-view.js', import.meta.url), 'utf8'));
+const ENGINE = ['runEngine', 'runServer', 'runTiltak', 'runSolver', 'setLines'];
 const GUARD = /live\(\)|S\.evalKey !== /;
 const firstAsync = (src) => Math.min(...[/\bawait\b/, /\bfetch\(/, /\.then\(/, /setTimeout\(/].map((r) => { const m = r.exec(src); return m ? m.index : Infinity; }));
 
-test('runEngine clears the shapes and the lines before its first await, fetch or .then', () => {
+await test('runEngine clears the shapes and the lines before its first await, fetch or .then', () => {
   const src = fn('runEngine'), a = firstAsync(src);
   for (const s of ['board.shapes?.([])', 'S.lines = []', 'S.sol = null', 'anaCtl?.abort()', 'tiltak.stop()']) {
     const i = src.indexOf(s);
@@ -33,7 +34,7 @@ test('runEngine clears the shapes and the lines before its first await, fetch or
   }
 });
 
-test('every write of the lines (S.lines, S.sol, S.eng) after an async step is preceded by a live() check', () => {
+await test('every write of the lines (S.lines, S.sol, S.eng) after an async step is preceded by a live() check', () => {
   for (const name of ENGINE) {
     const src = fn(name);
     const a = firstAsync(src);
@@ -47,26 +48,24 @@ test('every write of the lines (S.lines, S.sol, S.eng) after an async step is pr
   }
 });
 
-test('board.shapes is called only from runEngine (to clear, synchronously) and paintShapes (after a live check)', () => {
-  const calls = [...code(app).matchAll(/board\.shapes\?*\.?\(/g)];
-  assert.ok(calls.length >= 2, 'both calls exist');
-  const ps = fn('paintShapes');
-  const k = ps.search(/board\.shapes\?*\.?\(/);
-  assert.ok(k > 0 && GUARD.test(ps.slice(0, k)), 'paintShapes checks the position before drawing');
-  const allowed = fn('runEngine').split(/board\.shapes\?*\.?\(/).length - 1 + ps.split(/board\.shapes\?*\.?\(/).length - 1;
-  assert.equal(calls.length, allowed, 'no other caller');
+await test('board.shapes: in app.js only runEngine, to clear; in the view only drawArrows, after its check of the position', () => {
+  assert.equal([...code(app).matchAll(/board\.shapes\?*\.?\(/g)].length, 1);
+  assert.match(fn('runEngine'), /board\.shapes\?\.\(\[\]\)/);
+  assert.equal([...view.matchAll(/board\.shapes\?*\.?\(/g)].length, 1);
+  assert.match(view, /function drawArrows\([^\n]*\n[^\n]*\n\s*if \(!ui \|\| cur\?\.s !== S \|\| S\.evalKey !== cur\.path\) return;[\s\S]*board\.shapes/);
 });
 
-test('6×6: runServer (Syntaks on the server) falls back to the solver, never to Tiltak (Sasha, 2026-11-21)', () => {
+await test('6×6: runServer (Syntaks on the server) falls back to the solver, never to Tiltak (Sasha, 2026-11-21)', () => {
   const src = fn('runServer');
   assert.doesNotMatch(src, /runTiltak\(|tiltak\./, 'no Tiltak from the 6×6 path');
   assert.match(src, /const fallback = \(\) => \{ if \(live\(\)\) runSolver\(s, key, plies\); \}/);
+  assert.match(view, /function search\(P\) \{\s*if \(syntaksBoard\(P\.size, P\.komi\)\) askServer\(P\);\s*else if \(tiltak\.supports\(P\.size, P\.komi\)\) runTiltak\(P\);\s*else runSolver\(P, false\);/);
+  assert.doesNotMatch(view.slice(view.indexOf('function askServer'), view.indexOf('function misses')), /[tT]iltak/, 'no Tiltak from the view\'s 6×6 path');
   assert.match(fn('runTiltak'), /if \(!tiltak\.supports\(S\.p\.size, S\.p\.komi \|\| 0\)\) \{ tiltak\.stop\(\); return runSolver\(/, 'runTiltak asks supports() first (false on 6×6)');
 });
 
-test('Tiltak searches here are by time: no nodes: key in a tiltak.analyze call', () => {
-  for (const name of ENGINE) {
-    const src = fn(name);
+await test('Tiltak searches here are by time: no nodes: key in a tiltak.analyze call', () => {
+  for (const [name, src] of [...ENGINE.map((x) => [x, fn(x)]), ['view', view]]) {
     for (const m of src.matchAll(/tiltak\.analyze\(\{/g)) {
       let d = 0, k = m.index + 'tiltak.analyze('.length;
       for (; k < src.length; k++) { if (src[k] === '{') d++; else if (src[k] === '}' && --d === 0) break; }
@@ -77,29 +76,27 @@ test('Tiltak searches here are by time: no nodes: key in a tiltak.analyze call',
   }
 });
 
-test('the server is asked for three lines, and the client reads r.lines ?? [r] (a server without lines answers one)', () => {
+await test('production asks for one line at the old URL; the view for three; a server without lines answers one', () => {
   // (the position as the puzzle's own orientation writes it, and the answer turned to the page's labels before it is
-  // read: pagesym.js toServer, identities at s = 0; scripts/test-pagesym.mjs runs these functions under every symmetry)
-  assert.match(fn('runServer'), /serverAnalyze\(s\.x\.tps\(g\.toTPS\(\), komi\), komi, ANALYSIS \? 3 : 1, ctl\)\.then\(\(r\) => \{\s*if \(!live\(\)\) return;\s*r = s\.x\.analysis\(r\);/);
-  assert.match(fn('runServer'), /\(r\.lines \?\? \[r\]\)/);
+  // read: pagesym.js toServer, identities at s = 0; scripts/test-pagesym.mjs runs both under every symmetry)
+  assert.match(fn('runServer'), /serverAnalyze\(s\.x\.tps\(g\.toTPS\(\), komi\), komi, 1, ctl\)\.then\(\(r\) => \{\s*if \(!live\(\)\) return;\s*r = s\.x\.analysis\(r\);/);
+  for (const src of [fn('runServer'), view]) assert.match(src, /\(r\.lines \?\? \[r\]\)\.map\(\(l, i\) => fromSyntaks\(l, (P\.)?mover, i\)\)/, 'the lines carry their index (mpv)');
   assert.match(fn('serverAnalyze'), /lines > 1 \? '&lines=' \+ lines : ''/, 'one line: the old URL');
+  assert.match(fn('serverAnalyze'), /if \(ctl\.signal\.aborted\) stop\(\);/, 'an already-aborted ctl aborts the fetch at once');
 });
 
-test('the server\'s lines carry their index (mpv), and a miss that ends the game is a line, not a silence', () => {
-  assert.match(fn('runServer'), /\(r\.lines \?\? \[r\]\)\.map\(\(l, i\) => fromSyntaks\(l, mover, i\)\)/);
-  const rs = fn('runServer');
-  assert.ok(!/if \(c\.result\(\)\) return;/.test(rs), 'no early return on a finished game');
-  // (quickLine: the game's end, or a win in 1 handed over, judged exactly before any search; Tiltak never says mate)
-  // every miss the lines don't have is judged exactly (a second miss too: tour19 a6 then f1+ said "no win ≤2")
-  assert.match(rs, /for \(const p of S\.pins\.filter\(\(x\) => x\.tags\.includes\('yours'\) && !lines\.some\(\(l\) => l\.move === x\.move\)\)\) \{/);
-  assert.match(rs, /const q = quickLine\(pc, p\.move, mover, s\.x\.back\);\s*if \(q\) \{ S\.eng = \{ \.\.\.S\.eng, lines: \[\.\.\.S\.eng\.lines, q\] \}; setLines\(s, key\); \} else ask \|\|= \{ p, pc \};/);
-  assert.match(fn('runTiltak'), /let cl = quickLine\(c, m, mover, s\.x\.back\);[^\n]*\n\s*if \(!cl\) \{/);
+await test('a miss that ends the game is a line, not a silence; every miss the lines don\'t have is judged exactly first', () => {
+  // (tour19: a6 then f1+ said "no win ≤2")
+  const ms = view.slice(view.indexOf('function misses'), view.indexOf('let tj = null'));
+  assert.match(ms, /for \(const p of P\.pins\.filter\(\(x\) => x\.tags\.includes\('yours'\) && !e\.eng\.lines\.some\(\(l\) => l\.move === x\.move\)\)\) \{/);
+  assert.match(ms, /const q = quickLine\(c, p\.move, P\.mover, P\.s\.x\.back\);\s*if \(q\) \{ e\.eng = \{ \.\.\.e\.eng, lines: \[\.\.\.e\.eng\.lines, q\] \}; got\(P\.key\); \} else ask \|\|= /);
+  assert.match(ms, /if \(!isCur\(P\) \|\| !on \|\| jobs\.has\(id\) \|\| wait\(\) > 0\) return;/, 'never sent from a visit left');
+  assert.match(view, /let cl = quickLine\(c, m, P\.mover, x\.back\);[^\n]*\n\s*if \(!cl\) \{/);
 });
 
-test('the puzzle pins come from the tree (treePlies), not from how the played line ends', () => {
-  const re = fn('runEngine');
-  assert.match(re, /tree: treePlies\(\)/);
-  assert.ok(!/wins:/.test(re), 'no "ends in a win" shortcut');
+await test('the puzzle pins come from the tree (treePlies), not from how the played line ends', () => {
+  assert.match(view, /tree: d\.treePlies\(\)/);
+  assert.ok(!/wins:/.test(view), 'no "ends in a win" shortcut');
   // treePlies on a puzzle with a play-on game won after one tree move pair: [left at Sb4, null], nothing after
   const make = new Function('S', 'gameAt', 'officialLine', 'pliesLeftOf', fn('treePlies') + '; return treePlies;');
   const tree = { Sb4: { r: 'c4', n: { b5: { r: 'e1', n: 'win' } } } };
@@ -115,141 +112,161 @@ test('the puzzle pins come from the tree (treePlies), not from how the played li
   assert.deepEqual(make(S, () => ({ result: () => null }), () => S.moves.map((m) => m.ptn), left)(), [5, null]);
 });
 
-test('playPV acts only on lines made for the position shown (PTN Ninja loads a line in 60 ms)', () => {
+await test('playPV acts only on lines made for the position shown (PTN Ninja loads a line in 60 ms)', () => {
   const src = fn('playPV');
   const k = src.indexOf('S.evalKey !== line.slice(0, at).join(\' \')');
   assert.ok(k > 0 && k < src.indexOf('S.lines'), 'the key check comes before S.lines is read');
 });
 
-// paintShapes, run on a stand-in S: what it hands the board
-test('paintShapes: line 1\'s squares, whichever line is selected and whatever threatens; none without a line or for another position', () => {
-  const run = (S, line = []) => {
-    let got = null;
-    new Function('S', 'shownLine', 'moveSquares', 'board', 'ANALYSIS', fn('paintShapes') + '; return paintShapes;')(S, () => line, moveSquares, { shapes: (l) => { got = l; } }, true)();
-    return got;
-  };
-  const S = { status: 'solved', view: null, evalKey: '', posG: {}, sol: { threats: ['d1'] }, thr: true, sel: 1, lines: [{ move: '3a1>111' }, { move: 'Sc3' }] };
-  assert.deepEqual(run(S), [{ role: 'best', sqs: ['a1', 'b1', 'c1', 'd1'] }]);
-  assert.deepEqual(run({ ...S, lines: [] }), []);
-  assert.equal(run({ ...S, evalKey: 'a1' }), null);
+// ---------- the view's asking half, run ----------
+// A page of fakes: a 6×6 puzzle solved in three plies, a clock that only moves when told, /api/analyze answered by `reply`.
+const tick = () => new Promise((r) => setImmediate(r));
+function rig({ size = 6, plies = ['a1', 'f6', 'c3', 'd4', 'c4', 'd3', 'b4'], reply, prefetch = false, stored } = {}) {
+  let t = 1e6, timers = [], seq = 0;
+  const sent = [], aborted = [], tilt = [], disk = new Map(stored ? [['anaEngine', stored.on]] : []);
+  const S = { p: { size, komi: 0, sym: 0, tree: {} }, x: { back: (m) => m, tps: (x) => x, answer: (r) => r, analysis: (r) => r, facts: (r) => r }, solver: 1, hist: [], moves: plies.map((ptn) => ({ ptn })),
+    misses: [], view: null, branch: null, onBranch: false, status: 'solved', lines: [], loadedKey: null };
+  const official = () => S.moves.map((m) => m.ptn), gameAt = (ps) => { const g = new Game(size); for (const m of ps) g.play(m); return g; };
+  const shown = () => S.branch && S.onBranch ? [...official().slice(0, S.branch.at), ...S.branch.moves] : official();
+  const answer = (tps) => { const g = Game.fromTPS(tps, 0), ms = g.legalMoves().slice(0, 4).map((m) => g.moveToPTN(m)); return { engine: 'syntaks', depth: 9, multipv: true, lines: [0.6, 0.55, 0.4].map((p, i) => ({ move: ms[i], pv: [ms[i]], winProb: p, mate: null, depth: 9 })) }; };
+  const d = { S: () => S, board: { snaps: [], cur: 0, append: (m) => d.appended = m }, engine: { lines: async () => ({ wins1: [], wins3: [], threats: [], tinue: false, pinned: {} }), analyze: async () => ({ kind: 'none', side: 1 }) },
+    tiltak: { stop: () => tilt.push('stop'), supports: (n) => n < 6, analyze: (o) => { tilt.push(o.tps); return new Promise(() => {}); } }, SRC: {}, store: { get: (k, x) => disk.has(k) ? disk.get(k) : x, set: (k, v) => disk.set(k, v) },
+    serverAnalyze: (tps, komi, lines, ctl, read) => new Promise((ok, no) => { const r = { tps, lines, at: t, done: (x) => ok(x), fail: no }; sent.push(r); ctl.signal.addEventListener('abort', () => { aborted.push(tps); no(new Error('abort')); }); const a = reply?.(r, answer); if (a === undefined && reply) return; ok(a ?? answer(tps)); }),
+    finePointer: { matches: true }, pend: () => null, shownLine: shown, officialLine: official, gameAt, enginePos: (p) => ({ plies: p }), fromEngine: (s, r) => r, treePlies: () => [], colorName: String, esc: String, whiteChance: () => 0.5,
+    showLine: async () => {}, afterExplore: () => {}, now: () => t, later: (f, ms) => { timers.push({ id: ++seq, at: t + ms, f }); return seq; }, drop: (id) => { timers = timers.filter((x) => x.id !== id); }, prefetch };
+  const ana = createAnalysis(d);
+  const pass = async (ms) => { const end = t + ms; for (;;) { await tick(); await tick(); timers.sort((a, b) => a.at - b.at); if (!timers.length || timers[0].at > end) break; const x = timers.shift(); t = x.at; x.f(); } t = end; await tick(); await tick(); };
+  const at = (i) => { S.view = i >= official().length ? null : i; S.onBranch = false; ana.show(); };
+  return { S, d, ana, pass, at, sent, aborted, tilt, official };
+}
+
+await test('an answer for a position left goes to the cache, never to the one shown; back there, it is drawn at once and nothing is asked', async () => {
+  const held = [], R = rig({ reply: (r) => { held.push(r); } });
+  R.at(6); await R.pass(500);
+  R.at(5); await R.pass(500);
+  assert.equal(R.sent.length, 2);
+  const key = R.S.evalKey;
+  held[0].done({ engine: 'syntaks', depth: 12, lines: [{ move: 'e5', pv: ['e5'], winProb: 0.9, mate: null, depth: 12 }] }); await R.pass(10);
+  assert.equal(R.S.evalKey, key);
+  assert.ok(!R.S.lines.some((l) => l.move === 'e5' && !l.prov), 'not this position\'s');
+  R.at(6);
+  assert.equal(R.S.lines[0].move, 'e5', 'drawn in the same task');
+  assert.equal(R.S.eng.thinking, false);
+  await R.pass(1000);
+  assert.equal(R.sent.length, 2, 'asked once');
 });
-// setLines, run on a stand-in S
-const setRun = (S, eng) => {
-  const f = new Function('S', 'canonG', 'Game', 'mergeLines', 'renderEngine', 'paintShapes', fn('setLines') + '; return setLines;');
-  S.eng = eng; f(S, new Map(), Game, mergeLines, () => {}, () => {})(S, 'k');
-  return S;
-};
-test('setLines: a line you picked stays picked by its move; one nobody picked does not (five1: the puzzle pin moved to row 2)', () => {
-  const P = (move, p) => ({ move, pv: [move], ev: { kind: 'prob', p }, src: 'tiltak', tags: [] });
-  const base = () => ({ evalKey: 'k', p: { size: 5 }, sol: null, pins: [], lines: [P('a1', 0.6), P('b2', 0.5)], sel: 1, selUser: false });
-  // nobody picked row 2: when the rows reorder, the selection goes back to line 1
-  assert.equal(setRun(base(), { lines: [P('c3', 0.9), P('a1', 0.6), P('b2', 0.5)] }).sel, 0);
-  // you picked b2: it stays picked, wherever it moves
-  const S = setRun({ ...base(), selUser: true }, { lines: [P('c3', 0.9), P('a1', 0.6), P('b2', 0.5)] });
-  assert.equal(S.lines[S.sel].move, 'b2');
-  assert.match(fn('runEngine'), /S\.sel = 0; S\.selUser = false;/);
-  assert.match(code(app), /S\.sel = L; S\.selUser = true;/);
+await test('a held arrow sends two searches at most, the last for the position it stops on', async () => {
+  const R = rig({ plies: 'a1 f6 c3 d4 c4 d3 b4 e4 b3 e3 b2 e2 b5 e5 a5 f5 a4 f4 a3 f3'.split(' '), reply: () => undefined });
+  for (let i = 19; i >= 0; i--) { R.at(i); await R.pass(33); }
+  await R.pass(300);
+  assert.ok(R.sent.length <= 2, String(R.sent.length));
+  assert.equal(R.sent.at(-1).tps, new Game(6).toTPS());
 });
-// engineMarkup, run on a stand-in S (beside the board, not docked)
-const markup = (S) => {
-  const names = ['S', 'ANALYSIS', 'engineRow', 'colorName', 'esc', 'threatGroups', 'chipLabel', 'numberedPV', 'ptnParts', 'SRC', 'TAG_WORDS', 'DOCK_MQ'];
-  const helpers = ['listAnd', 'whiteChance', 'mvHtml'].map((h) => app.match(new RegExp(`^const ${h} = [^\\n]*(\\n  [^\\n]*)*`, 'm'))[0]).join('\n');
-  const f = new Function(...names, helpers + '\n' + fn('threatText') + '\n' + fn('engineMarkup') + '; return engineMarkup;');
-  const esc = (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  return f(S, true, () => 'row', (c) => (c === 1 ? 'White' : 'Black'), esc, threatGroups, chipLabel, numberedPV, ptnParts, { syntaks: () => '<a class="src">Syntaks</a>' }, {}, { matches: false })(false);
-};
-test('engineMarkup: the chance bar only for a chance; the threat line names the side; it sits outside the rows\' scroller', () => {
-  const T19 = 'x2,1,2,x2/1,2,2,2,2,11/12,1,1,x2,1C/22,x,2,1,21,1/2,1111,11,2,x,2/2,2,12,2,2,1 1 25';
-  const g = Game.fromTPS(T19, 0);
-  const S = (ev) => ({ status: 'solved', posG: g, eng: { src: 'syntaks' }, eval: null, sel: 0, thr: true, sol: { threats: ['e1+', 'd2>', 'e2', 'f2-'], tinue: false },
-    lines: [{ move: '4b2>1111', pv: ['4b2>1111'], ev, tags: [] }] });
-  const prob = markup(S({ kind: 'prob', p: 0.64 })), won = markup(S({ kind: 'win', n: 2, proven: true }));
-  assert.match(prob, /class="cbar"/, 'a chance: the bar');
-  assert.doesNotMatch(won, /class="cbar"/, 'a proven win: no bar');
-  assert.match(prob, /<p class="threat"[^>]*>Tak by Black: e1\+ d2&gt; e2 f2-<\/p>/);
-  assert.match(prob, /<div class="lns"><div class="rws" role="group"[^>]*>.*<\/div><div class="thr"><button type="button" class="thr-t" data-thr aria-pressed="true"[^>]*>Threats<\/button><p class="threat"/,
-    'the threat line (its button, then the threats) after the rows\' scroller, not in it');
-  const flat = { ...S({ kind: 'prob', p: 0.5 }), posG: Game.fromTPS('1,2,1,2/2,1,2,1/1,2,1,2/2,1,2,x 1 9'), sol: { threats: ['d1'], tinue: false } };
-  assert.match(markup(flat), />Black threatens: d1</);
+await test('never more than 24 searches a minute: the next one waits, says so by itself, and is asked when the minute opens', async () => {
+  const R = rig({ plies: 'a1 f6 c3 d4 c4 d3 b4 e4 b3 e3 b2 e2 b5 e5 a5 f5 a4 f4 a3 f3 a2 f2 b1 e1 c1 d1 c2 d2 c5 d5'.split(' ') });
+  const n = R.official().length;
+  for (let i = n; i > n - 27; i--) { R.at(i); await R.pass(1000); }
+  assert.ok(R.sent.length <= 24, String(R.sent.length));
+  assert.equal(R.S.lines.length && !R.S.lines[0].prov ? 1 : 0, 0, 'the last is not evaluated yet');
+  await R.pass(60000);
+  assert.equal(R.S.eng.thinking, false); assert.equal(R.S.eng.src, 'syntaks');
 });
-test('engineMarkup: the threats off by default (a new puzzle\'s S has no thr); the button is there either way, pressed or not', () => {
-  const T19 = 'x2,1,2,x2/1,2,2,2,2,11/12,1,1,x2,1C/22,x,2,1,21,1/2,1111,11,2,x,2/2,2,12,2,2,1 1 25';
-  const g = Game.fromTPS(T19, 0);
-  const S = (thr, threats = ['e1+', 'd2>', 'e2', 'f2-']) => ({ status: 'solved', posG: g, eng: { src: 'syntaks' }, eval: null, sel: 0, ...(thr == null ? {} : { thr }),
-    sol: { threats, tinue: false }, lines: [{ move: '4b2>1111', pv: ['4b2>1111'], ev: { kind: 'prob', p: 0.64 }, tags: [] }] });
-  const btn = (on) => new RegExp(`<div class="thr"><button type="button" class="thr-t" data-thr aria-pressed="${on}" title="[^"]*\\(x\\)">Threats</button>`);
-  for (const off of [markup(S()), markup(S(false))]) {
-    assert.match(off, btn(false), 'unpressed, its title naming the key');
-    assert.doesNotMatch(off, /class="threat"|Tak by/, 'no threat line');
+await test('a 429 is never "unavailable": the search is asked again after the server\'s wait', async () => {
+  let k = 0;
+  const R = rig({ reply: (r, answer) => k++ ? answer(r.tps) : { refused: 7 } });
+  R.at(6); await R.pass(3000);
+  assert.ok(!R.S.eng.down); assert.equal(R.sent.length, 1);
+  await R.pass(5000);
+  assert.equal(R.sent.length, 2); assert.equal(R.S.eng.src, 'syntaks'); assert.equal(R.S.eng.thinking, false);
+});
+await test('a failure: one silent retry 2 s later, then the solver and "isn\'t answering" (never Tiltak on 6×6)', async () => {
+  const R = rig({ reply: () => ({ error: 'engine failed' }) });
+  R.at(6); await R.pass(1500);
+  assert.equal(R.sent.length, 1); assert.ok(!R.S.eng.down);
+  await R.pass(1500);
+  assert.equal(R.sent.length, 2); assert.equal(R.S.eng.src, 'solver'); assert.equal(R.S.eng.down, true);
+  assert.ok(!R.tilt.some((x) => x !== 'stop'));
+});
+await test('two searches at once at most: a third stops the oldest not shown', async () => {
+  const R = rig({ reply: () => undefined });
+  for (const i of [6, 5, 4]) { R.at(i); await R.pass(600); }
+  assert.equal(R.aborted.length, 1); assert.equal(R.aborted[0], R.sent[0].tps);
+});
+await test('the engine off (kept in this browser): nothing is asked, whatever is stepped through', async () => {
+  for (const size of [5, 6]) {
+    const R = rig({ size, plies: ['a1', 'e5', 'c3', 'd4', 'c4'], stored: { on: false }, prefetch: true });
+    for (const i of [4, 3, 2]) { R.at(i); await R.pass(1500); }
+    assert.equal(R.sent.length, 0); assert.ok(!R.tilt.some((x) => x !== 'stop')); assert.deepEqual(R.S.lines, []);
   }
-  assert.match(markup(S(true)), btn(true));
-  assert.match(markup(S(true)), /Tak by Black/);
-  // no threats in the position: the button stays, and on shows nothing more
-  const none = markup(S(true, []));
-  assert.match(none, btn(true));
-  assert.doesNotMatch(none, /class="threat"/);
-  // a finished game's position: still there, in the same place
-  assert.match(markup({ ...S(), eval: { kind: 'over', winner: 1 }, lines: [] }), btn(false));
 });
-test('the Threats toggle: the button or x flips S.thr and redraws the panel; only in the analysis view; each puzzle starts with it off', () => {
-  const tog = fn('toggleThreats');
-  assert.match(tog, /if \(!ANALYSIS \|\| !S \|\| S\.placeholder \|\| S\.status !== 'solved'\) return;/);
-  assert.match(tog, /S\.thr = !S\.thr;\s*renderEngine\(\);/);
-  // the only writer of S.thr; start()'s new S has none (off), and nothing between puzzles' steps resets it
-  assert.equal([...code(app).matchAll(/\bS\.thr = /g)].length, 1, 'S.thr is written only by toggleThreats');
+await test('stepping carries what is known: the rest of the line played, one ply on; the move taken back, one ply up', async () => {
+  const R = rig({ reply: () => undefined });
+  R.at(6); await R.pass(500);
+  R.sent[0].done({ engine: 'syntaks', depth: 10, lines: [{ move: 'b4', pv: ['b4', 'e4', 'b3'], winProb: 0.7, mate: null, depth: 10 }] }); await R.pass(10);
+  R.at(7);
+  assert.equal(R.S.lines[0].move, 'e4'); assert.equal(R.S.lines[0].prov, true); assert.ok(R.S.eng.thinking, 'and still searched');
+  const p = R.S.lines[0].ev.p;
+  R.at(6); await R.pass(500); R.at(5);
+  assert.deepEqual([R.S.lines[0].move, R.S.lines[0].pv[1]], ['d3', 'b4']);
+  assert.ok(p > 0 && p < 1);
+});
+await test('your lines: several are kept, the same move enters its line again, and the solution follows from the fork', async () => {
+  const R = rig(), { S } = R, off = R.official();
+  await R.ana.explored([...off.slice(0, 4), 'e5']);
+  await R.ana.explored([...off.slice(0, 4), 'e5', 'a5']);
+  await R.ana.explored([...off.slice(0, 4), 'b6']);
+  await R.ana.explored([...off.slice(0, 4), 'e5']);
+  assert.deepEqual(S.tries, [{ at: 4, moves: ['e5', 'a5'] }, { at: 4, moves: ['b6'] }]);
+  assert.equal(S.branch, S.tries[0]); assert.equal(S.view, 5);
+  await R.ana.back();
+  assert.deepEqual([S.onBranch, S.view], [false, 4]);
+  await R.ana.explored(off.slice(0, 5));
+  assert.equal(S.onBranch, false); assert.equal(S.tries.length, 2);
+  assert.match(fn('viewPly'), /!\(ana && i <= S\.branch\.at\)/, 'stepped back to the fork: the solution again');
+});
+
+// ---------- its drawing, at source level ----------
+await test('the rows and the list are edited in place: innerHTML only to build (mount), and for the list when its moves change', () => {
+  const body = (name) => { const i = view.indexOf(`function ${name}(`); return view.slice(i, view.indexOf('\n  function ', i + 5)); };
+  for (const name of ['draw', 'drawGauge', 'drawRows', 'drawArrows']) assert.doesNotMatch(body(name), /innerHTML/, name);
+  assert.match(body('drawList'), /if \(ui\.listKey !== key\) \{/);
+  assert.equal([...body('drawList').matchAll(/\.innerHTML = /g)].length, 2);
+  assert.match(body('drawList'), /const key = JSON\.stringify\(\[official, S\.tries, S\.misses\]\);/, 'not the current move');
+});
+await test('the Threats toggle: off with every puzzle, the button or x, road threats only, "No road threats" with none', () => {
+  assert.equal([...view.matchAll(/\bS\.thr = /g)].length, 1, 'S.thr is written only by toggleThreats');
+  assert.doesNotMatch(code(app), /\bS\.thr = /);
   assert.doesNotMatch(app.match(/const s = S = \{[^\n]*\n[^\n]*\n[^\n]*/)[0], /\bthr\b/, 'a new puzzle: off');
-  assert.match(code(app), /if \(ANALYSIS && e\.target\.closest\('\[data-thr\]'\)\) return toggleThreats\(\);/, 'the button');
-  // x: on only in the analysis view, never in a field, with a modifier or while a move waits for Confirm
-  const key = code(app).match(/window\.addEventListener\('keydown', \(e\) => \{\n {2}if \(!ANALYSIS \|\| e\.key !== 'x'[^]*?\n\}\);/);
-  assert.ok(key, 'the x handler, off without the analysis view (production)');
-  assert.match(key[0], /e\.ctrlKey \|\| e\.metaKey \|\| e\.altKey \|\| e\.repeat \|\| pend\) return;/);
-  assert.match(key[0], /closest\?\.\('input, select, textarea, \[contenteditable\]'\) \|\| \$\('#view-puzzle'\)\.classList\.contains\('hidden'\)\) return;/,
-    'never on another page (Settings, Rush), where the solved puzzle\'s button is still in the hidden view');
-  assert.match(key[0], /S\.status !== 'solved' \|\| !\$\('#moves \[data-thr\]'\)\) return;/);
-  assert.match(key[0], /e\.preventDefault\(\); toggleThreats\(\);/);
-  // the button keeps keyboard focus through the redraw
-  assert.match(app, /a\.matches\('\[data-thr\]'\) \? 'thr'/);
-  assert.match(app, /if \(was === 'thr'\) return \$\('#moves \[data-thr\]'\)\?\.focus\(\);/);
+  assert.match(view, /threatGroups\(roadThreats\(sol\.threats, cur\.g\), cur\.size\)/);
+  assert.match(view, /short: 'No road threats'/);
+  assert.doesNotMatch(view, /threatens: /, 'no words for a win on flats');
+  assert.match(view, /if \(!S\.thr \|\| !sol \|\| cur\.over\) return null;/);
 });
-
-test('the lines\' room is one height through the analysis; the dock carries the threat sentence', () => {
-  const em = fn('engineMarkup');
-  assert.ok(!/kind === 'over' \? ''/.test(em), 'a finished game\'s position keeps the lines\' room');
-  assert.match(em, /<div class="lns">/);
-  assert.match(em, /<div class="eng-b">[^\n]*\$\{src\}\$\{thrB\}<\/div>\$\{threatP\}<\/div>/, 'the dock\'s third row; the button ends the second');
-  assert.ok(!/threat-slot/.test(app), 'no threat sentence at the top of the move list (behind the dock on phones)');
-  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
-  assert.match(css, /\.moves \.threat \{[^}]*height: 17px;[^}]*white-space: nowrap;/);
-  assert.match(css, /\.moves \.dock \.eng-slot \{ height: 95px;/);
-  assert.doesNotMatch(css, /\.chip\b|\.lns\b/, 'the chips and the lines\' room are analysis.css\'s alone');
-  assert.match(css, /\.moves \.eng \.pvline \{[^}]*mask-image: linear-gradient/, 'a long line fades at its edge');
-  // the analysis view's own sheet: its room held as well, and loaded only with the view on
+await test('the keys: only solved, in this view, unmodified, not in a field, not while a move waits for Confirm, not held', () => {
+  const k = view.slice(view.indexOf('function keydown'), view.indexOf('let listening'));
+  assert.match(k, /if \(!ui \|\| e\.defaultPrevented \|\| e\.ctrlKey \|\| e\.metaKey \|\| e\.altKey \|\| d\.pend\(\) \|\| !S \|\| S !== ui\.S \|\| S\.status !== 'solved'\) return;/);
+  assert.match(k, /closest\?\.\('input, select, textarea, \[contenteditable\]'\) \|\| \$\('#view-puzzle'\)\.classList\.contains\('hidden'\)\) return;/);
+  assert.match(k, /if \(e\.repeat\) return;/);
+  assert.match(k, /n: \(\) => d\.justLocked\(\) \|\| d\.loadNext\(\)/, 'Next keeps its locks');
+  assert.match(k, /e\.key === ' ' && t\?\.closest\?\.\('button, a, select, summary'\)/);
+  assert.match(fn('start'), /ana\?\.leave\(\);/, 'the next puzzle: all of it gone');
+});
+await test('the panel\'s boxes are fixed sizes, and every rule is the view\'s own', () => {
   const ana = readFileSync(new URL('../public/analysis.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  // (four rows held: three lines and one of yours; the rows scroll past that, the threat line never does)
-  assert.match(ana, /\.moves \.eng\.ana \.lns \{ display: flex; flex-direction: column; height: calc\(4 \* 36px \+ 23px\); overflow: hidden; \}/);
-  assert.match(ana, /\.moves \.eng\.ana \.lns > \.rws \{[^}]*overflow-y: auto;/);
-  // (the threat line: 5 + 18 px, its button's height, held whether the threats show or not; 26 px for a finger)
-  assert.match(ana, /\.moves \.eng\.ana \.lns > \.thr \{ flex: none; display: flex;[^}]* height: 18px; margin-top: 5px;/);
-  assert.match(ana, /\.moves \.eng\.ana \.thr-t \{[^}]* height: 18px;/);
-  assert.match(ana, /@media \(pointer: coarse\) \{[^}]*\}[\s\S]*?\.moves \.eng\.ana \.lns \{ height: calc\(4 \* 44px \+ 31px\); \}\n {2}\.moves \.eng\.ana \.lns > \.thr, \.moves \.eng\.ana \.thr-t \{ height: 26px; \}/);
-  assert.match(ana, /\.thr-t\[aria-pressed="true"\] \{[^}]*color: var\(--bad\)/, 'pressed: in the threats\' red');
+  assert.match(ana, /\.ana-h \{[^}]* height: 44px; \}/);
+  assert.match(ana, /\.eng\.ana \.ana-row\.ln \{[^}]* height: 32px; min-height: 0;/);
+  assert.match(ana, /\.eng\.ana \.ana-thr\.threat \{ height: 22px;/);
+  assert.match(ana, /\.puzzle-page\.ana-on \.ana-res \{[^}]* height: 38px; \}/);
+  assert.match(ana, /\.thr-t\[aria-pressed="true"\] \{ color: var\(--bad\)/);
   assert.doesNotMatch(ana, /\.row\b/, 'no rule for production\'s row');
-  for (const sel of ana.match(/^[^@/\s}][^{]*(?=\{)/gm)) assert.match(sel, /\.eng\.ana/, `every rule under .eng.ana: ${sel}`);
+  assert.doesNotMatch(ana.slice(0, ana.indexOf('.ana-prog')), /\.eng\.ana\.ana \{[^}]*background/, 'no panel of its own');
+  for (const part of ana.matchAll(/(?:^|[{}])\s*([^@{}]+?)\s*(?=\{)/g)) for (const sel of part[1].split(',')) if (!/^(from|to|\d+%)$/.test(sel.trim())) assert.match(sel.trim(), /^(\.eng\.ana|\.ana-|\.puzzle-page\.ana-on)/, 'the view\'s own: ' + sel);
+  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /\.chip\b|\.lns\b|\.ana-/, 'the view\'s rules are analysis.css\'s alone');
   assert.match(app, /\nif \(ANALYSIS\) document\.head\.append\([^\n]*'\.\/analysis\.css'/);
-  assert.match(fn('engineMarkup'), /<div class="eng ana">/);
 });
 
-test('a position already analysed marks its board again (back to the solution reloads the board, which drops them)', () => {
-  const src = fn('runEngine');
-  assert.match(src, /if \(S\.evalKey === key\) return paintShapes\(\);/);
-});
-test('a miss search from a visit left (its ctl aborted) is never sent, even after stepping back within 400 ms', () => {
-  const rs = fn('runServer'), sa = fn('serverAnalyze');
-  assert.match(rs, /setTimeout\(\(\) => \{\s*if \(!live\(\) \|\| ctl\.signal\.aborted\) return;/);
-  assert.match(sa, /if \(ctl\.signal\.aborted\) stop\(\);/, 'an already-aborted ctl aborts the fetch at once');
-});
-
-test('the analysis view off (window.TINUE_ANALYSIS false, the production build): production\'s engine row, nothing more', () => {
+await test('the analysis view off (window.TINUE_ANALYSIS false, the production build): production\'s engine row, nothing more', () => {
   // fail closed: on only where config.js says true (development, the beta build). A config.js without the line, such
   // as production's before this release (a browser may still hold it, cached, beside the new app.js), means off.
   const decl = app.match(/^const ANALYSIS = ([^\n]*);$/m);
@@ -259,21 +276,22 @@ test('the analysis view off (window.TINUE_ANALYSIS false, the production build):
   assert.equal(on({ TINUE_ANALYSIS: false }), false);
   assert.equal(on({ TINUE_ANALYSIS: 'false' }), false);
   assert.equal(on({ TINUE_ANALYSIS: true }), true);
-  const re = fn('runEngine');
-  const off = re.indexOf('if (!ANALYSIS)');
-  assert.ok(off > 0 && off < re.indexOf('engine.lines(') && off < re.indexOf('pinnedAt('), 'off: no tactics facts, no pinned moves');
-  const offPart = re.slice(off, re.indexOf('}', re.indexOf('return runTiltak(', off)));
-  assert.doesNotMatch(offPart, /engine\.lines|pinnedAt|pickCandidates/);
-  const rs = fn('runServer');
-  assert.match(rs, /serverAnalyze\(s\.x\.tps\(g\.toTPS\(\), komi\), komi, ANALYSIS \? 3 : 1, ctl\)/, 'off: one line, production\'s URL (no &lines=)');
-  assert.ok(rs.indexOf('if (!ANALYSIS) return;') > 0 && rs.indexOf('if (!ANALYSIS) return;') < rs.indexOf('serverAnalyze(s.x.tps(c.toTPS()'), 'off: no search of your miss');
-  assert.match(fn('runTiltak'), /const cands = ANALYSIS \? pickCandidates\([^\n]*\) : \[\];/, 'off: no candidate searches');
-  assert.match(fn('paintShapes'), /^function paintShapes\(\) \{\n {2}if \(!ANALYSIS \|\| /, 'off: no arrows, rings or ghosts');
-  assert.match(fn('engineMarkup'), /if \(!ANALYSIS\) return engineRow\(\);/);
+  // the view's module is asked for only with the flag; without it (or if it can't be fetched) ana is null, and every hand-off
+  // in app.js is behind it
+  assert.match(code(app), /\nlet ana = null;\nconst anaReady = ANALYSIS \? import\('\.\/analysis-view\.js'\)\.then\([\s\S]*?\}, \(e\) => console\.warn\(e\)\) : null;/);
+  assert.equal([...code(app).matchAll(/analysis-view/g)].length, 1, 'named once');
+  assert.equal([...code(app).matchAll(/\bana = /g)].length, 2, 'set only there');
+  for (const m of code(app).matchAll(/(.{0,12})\bana\.\w+/g)) assert.match(m[0], /(if \(ana\) (return )?|ana && |= )?ana\./);
+  for (const l of code(app).split('\n')) if (/\bana\.\w+/.test(l)) assert.ok(/if \(ana\b|ana\?\.|^ {4}ana\.mount\(/.test(l) || /ana = m\.createAnalysis/.test(l), 'guarded: ' + l);
+  assert.match(app, /if \(ana && S\.status === 'solved'\) \{\n {4}ana\.mount\(/);
+  const all = ENGINE.map(fn).join('');
+  assert.doesNotMatch(code(app), /engine\.lines\(|pinnedAt|pickCandidates|data-thr|data-line/, 'off: no tactics facts, no pinned moves, no candidates, no Threats');
+  assert.match(fn('runEngine'), /^async function runEngine\(\) \{\n {2}if \(!S \|\| S\.status !== 'solved'\) return;\n {2}if \(ana\) return ana\.show\(\);/);
+  assert.match(fn('showLine'), /showLineOn\(board, S, line, idx, ptnFor, \{ prefix: !!ana \}\)/);
+  assert.doesNotMatch(all, /ANALYSIS/);
   const row = fn('engineRow');
   assert.doesNotMatch(row, /chip|data-line|threat|thr|tag/, 'one row: no chips, no line rows, no threats or Threats button, no tags');
   assert.match(row, /data-pv="0\.\$\{k\}"/, 'line 1\'s moves play as before (playPV(0, k))');
-  assert.match(app, /const ln = ANALYSIS && e\.target\.closest\('\[data-line\]'\);/);
   // PTN Ninja ↗: the nav button is production's too (Sasha, 2026-11-22), once the puzzle is over and only then (the link
   // carries the solution); the info row's link stays the analysis view's
   const nav = app.match(/const nav = `<div class="nav">[^\n]*/)[0];

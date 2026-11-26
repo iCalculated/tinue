@@ -5,8 +5,17 @@ let seq = 0;
 // PTN Ninja's load swaps its line at once but resolves 60 ms or more later, so a second switch made meanwhile must not
 // trust the key of the line being replaced (it would skip its own load and step through the other line), and the
 // older switch, once its load resolves, must not claim the board or move it: the newest switch wins.
-export async function showLineOn(board, st, line, idx, ptnOf) {
+// prefix (the analysis view): a loaded line that agrees with this one as far as idx stays (crossing a fork reloads nothing).
+export async function showLineOn(board, st, line, idx, ptnOf, { prefix = false } = {}) {
   const key = line.join(' '), t = ++seq;
+  if (prefix && st.loadedKey != null && st.loadedKey !== key) {
+    const had = st.loadedKey ? st.loadedKey.split(' ') : [];
+    if (had.length >= idx && line.slice(0, idx).every((m, i) => m === had[i])) {
+      if (board.cur === idx && !board.peeking) return true;
+      if (idx >= had.length) await board.last(); else if (idx === 0) await board.first(); else await board.goTo(idx - 1);
+      return t === seq;
+    }
+  }
   if (st.loadedKey !== key) {
     st.loadedKey = null; // (being replaced)
     await board.load(ptnOf(line));

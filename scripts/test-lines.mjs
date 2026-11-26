@@ -56,4 +56,20 @@ await test('the squares a move touches: its own, then each square a stack drops 
   assert.deepEqual(moveSquares('nonsense'), []);
 });
 
+await test('prefix (the analysis view): a loaded line that agrees as far as the position shown stays; one that does not is loaded', async () => {
+  const b = ninjaLike(0), st = { loadedKey: null }, o = { prefix: true };
+  let loads = 0; const load = b.load; b.load = function (p) { loads++; return load.call(this, p); };
+  await showLineOn(b, st, branch, 5, ptnOf, o);
+  await showLineOn(b, st, official, 3, ptnOf, o);
+  assert.equal(loads, 1); assert.equal(b.shown, official.slice(0, 3).join(' ')); assert.equal(st.loadedKey, branch.join(' '), 'what the board has');
+  await showLineOn(b, st, official, 4, ptnOf, o);
+  assert.equal(loads, 2); assert.equal(b.shown, official.slice(0, 4).join(' ')); assert.equal(st.loadedKey, official.join(' '));
+  // a shorter line whose end is inside the loaded one: its own last ply, not the board's
+  await showLineOn(b, st, official.slice(0, 2), 2, ptnOf, o);
+  assert.equal(loads, 2); assert.equal(b.shown, official.slice(0, 2).join(' '));
+  // off (production): another line is always loaded
+  await showLineOn(b, st, branch, 2, ptnOf);
+  assert.equal(loads, 3);
+});
+
 console.log(`${n} tests passed`);

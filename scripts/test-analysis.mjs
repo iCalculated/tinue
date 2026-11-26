@@ -2,7 +2,9 @@
 // (engine.js noWinText) and the legal prefix of an engine line the panel plays (playon.js legalPrefix).
 //   node scripts/test-analysis.mjs
 import assert from 'node:assert/strict';
-import { THREAT_R, THREAT_ON, ALT_IN, ninjaUrl, solverLines, fromSyntaks, fromTiltak, fromChild, endLine, quickLine, evalLabel, mergeLines, pickCandidates, pinnedAt, moveShape, dispPoint, shapesSvg, threatGroups, chipLabel, numberedPV, ptnParts } from '../public/analysis.js';
+import { THREAT_R, THREAT_ON, ALT_IN, ninjaUrl, solverLines, fromSyntaks, fromTiltak, fromChild, endLine, quickLine, evalLabel, mergeLines, pickCandidates, pinnedAt, moveShape, dispPoint, shapesSvg, threatGroups, chipLabel, numberedPV, ptnParts,
+  fitRows, childLine, parentLine, betterEntry, roadThreats, arrowsFor, boardPlace, triesTree } from '../public/analysis.js';
+import { frameBox } from '../public/ninja-look.js';
 import { Game, winningMoves } from '../shared/tak.js';
 import { noWinText } from '../public/engine.js';
 import { legalPrefix } from '../public/playon.js';
@@ -563,5 +565,77 @@ test('solverLines: a forced win on flats is a threat to win, not tinuë (tinuë 
   });
   globalThis.Worker = was;
 }
+
+// ---------- the analysis view's own (analysis-view.js) ----------
+const vl = (move, ev, tags = [], pv = [move]) => ({ move, pv, ev, src: 'syntaks', depth: 10, tags });
+const pr = (p) => ({ kind: 'prob', p }), wn = (n, proven = true) => ({ kind: 'win', n, proven }), ls_ = (n, proven = true) => ({ kind: 'loss', n, proven });
+test('fitRows: always at most n; your miss takes the last when it is not among them', () => {
+  const ls = [vl('a1', pr(0.9)), vl('b1', pr(0.8)), vl('c1', pr(0.7)), vl('d1', pr(0.1), ['yours'])];
+  assert.deepEqual(fitRows(ls, 3).map((l) => l.move), ['a1', 'b1', 'd1']);
+  assert.deepEqual(fitRows(ls, 2).map((l) => l.move), ['a1', 'd1']);
+  assert.deepEqual(fitRows([ls[3], ls[0], ls[1], ls[2]], 3).map((l) => l.move), ['d1', 'a1', 'b1']);
+  assert.deepEqual(fitRows(ls.slice(0, 1), 3).length, 1);
+});
+test('childLine and parentLine: a step forward and back, mates counted for the side that gives them; a proof stays one', () => {
+  const c = childLine(vl('a1', wn(3), [], ['a1', 'b1', 'c1']));
+  assert.deepEqual([c.move, c.pv, c.ev, c.prov], ['b1', ['b1', 'c1'], ls_(2), true]);
+  assert.equal(childLine(vl('a1', wn(1))), null, 'the game is over there');
+  assert.deepEqual(childLine(vl('a1', ls_(2), [], ['a1', 'b1'])).ev, wn(2));
+  assert.ok(Math.abs(childLine(vl('a1', pr(0.7), [], ['a1', 'b1'])).ev.p - 0.3) < 1e-9);
+  assert.equal(childLine(vl('a1', pr(0.7))).move, null, 'only its value is left');
+  assert.equal(childLine(vl('a1', { kind: 'nowin', n: 2 })), null);
+  const p = parentLine(vl('b1', ls_(2), [], ['b1', 'c1']), 'a1');
+  assert.deepEqual([p.move, p.pv, p.ev], ['a1', ['a1', 'b1', 'c1'], wn(3)]);
+  assert.deepEqual(parentLine(vl('b1', wn(2)), 'a1').ev, ls_(2));
+  // there and back is where it began
+  const l = vl('a1', wn(3), [], ['a1', 'b1', 'c1']);
+  assert.deepEqual(parentLine(childLine(l), 'a1').ev, l.ev);
+});
+test('betterEntry: a finished answer, then the deeper, then the one with more lines', () => {
+  const a = { depth: 12, lines: [1] }, b = { depth: 9, lines: [1, 2] }, c = { depth: 5, lines: [1], done: true };
+  assert.equal(betterEntry(a, b), a); assert.equal(betterEntry(b, a), a); assert.equal(betterEntry(a, c), c);
+  assert.equal(betterEntry(null, b), b); assert.equal(betterEntry(a, { depth: 12, lines: [1, 2] }).lines.length, 2);
+});
+test('roadThreats: roads only, never a win on flats', () => {
+  const flat = Game.fromTPS('1,2,1,2/2,1,2,1/1,2,1,2/2,1,2,x 1 9', 0);
+  assert.deepEqual(roadThreats(['d1'], flat), []);
+  const road = Game.fromTPS('x,x,x,x,x/x,x,x,x,x/2,2,2,2,x/x,x,x,x,x/1,1,1,x,x 1 5', 0), before = road.toTPS();
+  assert.deepEqual(roadThreats(['e3', 'a1'], road), ['e3']);
+  assert.equal(road.toTPS(), before);
+});
+test('arrowsFor: the near moves fade over ten points, none past it; beside a proven win only proven wins; no losing move beside another', () => {
+  const g = new Game(5); for (const m of ['a1', 'e5', 'c3', 'c2']) g.play(m);
+  const r = (ls, t, sel = 0) => arrowsFor(ls, t, sel, g);
+  const x = r([vl('b3', pr(0.6)), vl('d3', pr(0.55)), vl('b2', pr(0.4))]);
+  assert.deepEqual(x.map((a) => a.role), ['best', 'alt']);
+  assert.ok(x[1].strength > 0.3 && x[1].strength < 0.65); assert.equal(x[0].color, 1);
+  assert.deepEqual(r([vl('b3', wn(2)), vl('d3', wn(3, false)), vl('b2', wn(2))]).map((a) => a.shape.sq), [11, 6]);
+  assert.equal(r([vl('b3', wn(2)), vl('d3', pr(0.99))]).length, 1);
+  assert.equal(r([vl('b3', pr(0.05)), vl('d3', ls_(2))]).length, 1);
+  assert.equal(r([vl('b3', ls_(2)), vl('d3', ls_(2))]).length, 1, 'the best of lost moves is shown');
+  // the picked row is the strong one, yours in its own colour; a threat on a stone rings it from outside
+  assert.deepEqual(r([vl('b3', pr(0.6)), vl('d3', pr(0.1), ['yours'])], [], 1).map((a) => a.role), ['yours', 'alt']);
+  assert.deepEqual(r([], ['c3', 'a4']).map((a) => [a.role, a.r]), [['threat', THREAT_ON], ['threat', THREAT_R]]);
+  // a wall and a flat on one square: two rings
+  assert.deepEqual(r([vl('b3', pr(0.6)), vl('Sb3', pr(0.6))]).map((a) => a.r), [undefined, ALT_IN]);
+  // the first two plies place the other side's flat
+  assert.equal(arrowsFor([vl('a1', pr(0.5))], [], 0, new Game(5))[0].color, 2);
+  assert.match(shapesSvg(x, 5, [1, 0, 0, 1]), /<g class="sh alt" style="opacity:0\.\d+">/);
+  assert.doesNotMatch(shapesSvg([{ ...x[0] }], 5, [1, 0, 0, 1]), /opacity/, 'no strength: as before');
+});
+test('boardPlace: the squares in PTN Ninja\'s flat board (ninja-look.js frameBox\'s shape); nothing for a look whose place isn\'t known', () => {
+  for (const n of [4, 5, 6]) assert.ok(Math.abs(boardPlace({}, n).ratio - frameBox({}, n).ratio) < 1e-4);
+  assert.equal(boardPlace({ turnIndicator: false }, 6).top, 0);
+  assert.ok(Math.abs(boardPlace({ turnIndicator: false }, 6).ratio - frameBox({ turnIndicator: false }, 6).ratio) < 1e-4);
+  for (const look of [{ board3D: true }, { verticalLayout: false }, { moveNumber: true }, { axisLabelsSmall: false }]) assert.equal(boardPlace(look, 6), null);
+  assert.ok(boardPlace({ axisLabelsSmall: false, axisLabels: false }, 6));
+});
+test('triesTree: shared beginnings once, in the order first played, by the ply they leave the solution at', () => {
+  const t = triesTree([{ at: 4, moves: ['a1', 'b1', 'c1'] }, { at: 2, moves: ['d1'] }, { at: 4, moves: ['a1', 'e1'] }, { at: 4, moves: ['f1'] }]);
+  assert.deepEqual([...t.keys()], [4, 2]);
+  assert.deepEqual(t.get(4).map((k) => k.ptn), ['a1', 'f1']);
+  assert.deepEqual(t.get(4)[0].kids.map((k) => [k.ptn, k.path.join(' ')]), [['b1', 'a1 b1'], ['e1', 'a1 e1']]);
+  assert.equal(triesTree(undefined).size, 0);
+});
 
 console.log(`\nOK: ${n} analysis tests`);

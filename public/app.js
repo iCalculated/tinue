@@ -21,7 +21,7 @@ import { copy } from './playon-copy.js';
 import { OTHER, syncedOf, decide, diff, changesBody, carried, unsentKeys, withUnsent, afterPost, syncStatus } from './prefsync.js';
 import { parseLook, encodeLook, cleanLook, lookReport, THEMES as NINJA_THEMES, themeOf, withTheme, themeName, showLook } from './ninja-look.js';
 import * as defend from './defend.js';
-import { ninjaUrl, fromSyntaks, fromTiltak, fromChild, quickLine, mergeLines, pickCandidates, pinnedAt, threatGroups, chipLabel, numberedPV, ptnParts } from './analysis.js';
+import { ninjaUrl, fromSyntaks, fromTiltak, mergeLines } from './analysis.js';
 import { symFromRecord } from './rush-rules.js';
 import { freeOffer, freeFrom, freeExit, freeOverText, takeBack, freeDefender, freeFailKey, cardSplice, freeFocus } from './freeplay.js';
 import { orientPage, puzzleHash, symOf, toServer } from './pagesym.js';
@@ -554,18 +554,19 @@ const ANALYSIS = window.TINUE_ANALYSIS === true;
 // The analysis view's own stylesheet (public/analysis.css), loaded only with the view on, over style.css, which
 // holds what it shares with production's row. Stamped as this module is (build-static.sh's ?v=), so a beta release never mixes them.
 if (ANALYSIS) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: new URL('./analysis.css' + new URL(import.meta.url).search, import.meta.url).href }));
-// After the puzzle: the analysis of the position on the board, as up to three lines (public/analysis.js, the line
-// model), each from the mover's side:
-// - every size: our solver (tactics worker, ~20 ms): every win in 1 and 2 (proven), the opponent's threats, tinuë,
-//   and its verdict on the moves pinned here (the puzzle's move, yours);
-// - 6×6: Syntaks on the server (much stronger there, and it knows every half-point komi), three lines in one search;
-//   a move you missed here that isn't among them gets one search of its own;
-// - 4×4/5×5: Tiltak in the browser, streamed as it searches, then a short search of each of a few candidate moves;
-// - boards neither engine plays, and 6×6 when the server can't answer: the solver's forced-win line (never Tiltak on
-//   6×6, Sasha 2026-11-21: "we shouldn't have any tiltak analysis in 6x6"; tiltak.js supports).
+// The view itself (analysis-view.js) is fetched only with the flag on; until it is here, or if it can't be, ana is null and
+// the page is production's.
+let ana = null;
+const anaReady = ANALYSIS ? import('./analysis-view.js').then((m) => {
+  ana = m.createAnalysis({ S: () => S, board, engine, tiltak, serverAnalyze, API, SRC, store, finePointer, pend: () => pend, shownLine, officialLine, gameAt, enginePos, fromEngine, treePlies, whiteChance,
+    colorName, esc, showLine, viewPly, afterExplore, navTo, listRows, fitDock, justLocked: () => justViewed() || justEnded(), loadNext, refreshNinja, playPV, overText: () => overText(shownOver()) });
+}, (e) => console.warn(e)) : null;
+// After the puzzle, the engine's best line for the position on the board (line 1: public/analysis.js's line model, from the
+// mover's side): 6×6 from Syntaks on the server; 4×4/5×5 from Tiltak in the browser, streamed; boards neither engine plays, and 6×6 when the server can't answer: the solver's forced-win line (never Tiltak on 6×6, Sasha 2026-11-21: "we
+// shouldn't have any tiltak analysis in 6x6"; tiltak.js supports). The analysis view asks them itself (analysis-view.js).
 // Everything is keyed on the position (S.evalKey): an answer for a position no longer shown is dropped (live()).
 let anaCtl = null; // the in-flight Syntaks requests; aborted when the position changes, so the server drops them
-// The puzzle's own plies in S.moves (analysis.js pinnedAt's tree): its tree's moves up to the first that isn't one (a
+// The puzzle's own plies in S.moves (analysis.js pinnedAt's tree; the analysis view): its tree's moves up to the first that isn't one (a
 // slow win, a play-on game: nothing proved those move by move), or a last move that wins at once; at each of the
 // solver's, the plies the tree has left there (playon.js pliesLeftOf), the defender's null.
 function treePlies() {
@@ -583,48 +584,37 @@ function treePlies() {
 }
 async function runEngine() {
   if (!S || S.status !== 'solved') return;
+  if (ana) return ana.show();
   const line = shownLine();
   const at = S.view ?? line.length;
   const plies = line.slice(0, at);
   const key = plies.join(' ');
-  // Already analysed: the lines stand, but a reload of the board (back to the solution at the fork) wiped its mark
-  if (S.evalKey === key) return paintShapes();
+  if (S.evalKey === key) return;
   const s = S;
   // The last position's lines and mark go now, before anything is awaited.
   S.evalKey = key; S.eval = null; S.eng = null; S.lines = []; S.sol = null; S.sel = 0; S.selUser = false; S.pins = []; S.posG = null;
   board.shapes?.([]);
   anaCtl?.abort(); anaCtl = null;
   tiltak.stop();
-  const live = () => S === s && S.evalKey === key;
   const g = gameAt(plies);
   const res0 = g.result();
   if (res0) { S.eval = { kind: 'over', winner: res0.winner, how: res0.kind }; renderAll(); return; }
-  const mover = g.toMove, official = officialLine();
   S.posG = g;
   S.eng = { thinking: true, src: null, lines: [] };
   const go = syntaksBoard(S.p.size, S.p.komi || 0) ? runServer : runTiltak;
-  if (!ANALYSIS) { // (production's engine row: no tactics facts, no pinned moves; line 1 from the engine below)
-    setLines(s, key);
-    return go(s, key, g, plies);
-  }
-  S.pins = pinnedAt({ official, histLen: S.hist.length, at, onBranch: !!(S.onBranch && S.branch && at > S.branch.at), solver: S.solver, mover,
-    misses: S.misses, tree: treePlies() });
   setLines(s, key);
-  // (the worker sees the puzzle's own orientation, like every engine: enginePos and the pinned moves turned back, its
-  // facts turned forward again; pagesym.js toServer)
-  engine.lines({ ...enginePos(plies), pinned: S.pins.map((p) => s.x.back(p.move)) }).then((r) => { if (r && live()) { S.sol = s.x.facts(r); setLines(s, key); } });
-  go(s, key, g, plies);
+  return go(s, key, g, plies);
 }
 // GET /api/analyze, aborted with ctl (the position changed) or after 6 s (the search plus a short queue on crux; past
 // that, the solver answers: runServer). A plain GET without the Authorization header: no CORS preflight (every
 // position is a new URL, so a preflight was never reused); the server knows the player by the cookie when the page
 // sends one, else by address. One line asks as before (same URL, so the browser's cache of it still answers).
-function serverAnalyze(tps, komi, lines, ctl) {
+function serverAnalyze(tps, komi, lines, ctl, read = (r) => r.json()) {
   const tmo = new AbortController(), timer = setTimeout(() => tmo.abort(), 6000), stop = () => tmo.abort();
   ctl.signal.addEventListener('abort', stop);
   if (ctl.signal.aborted) stop(); // (an abort listener added after the abort never fires)
   return fetch(`${API}/api/analyze?tps=${encodeURIComponent(tps)}&komi=${komi}${lines > 1 ? '&lines=' + lines : ''}`, { credentials: 'include', signal: tmo.signal })
-    .then((r) => r.json()).finally(() => { clearTimeout(timer); ctl.signal.removeEventListener('abort', stop); });
+    .then(read).finally(() => { clearTimeout(timer); ctl.signal.removeEventListener('abort', stop); });
 }
 function runServer(s, key, g, plies) {
   const live = () => S === s && S.evalKey === key;
@@ -635,41 +625,16 @@ function runServer(s, key, g, plies) {
   const fallback = () => { if (live()) runSolver(s, key, plies); }; // (never Tiltak on 6×6: tiltak.js supports)
   // (the server is asked about the position in the puzzle's own orientation, byte for byte what an ordinary visit
   // sends, and every line it answers is turned to the page's labels: pagesym.js toServer)
-  serverAnalyze(s.x.tps(g.toTPS(), komi), komi, ANALYSIS ? 3 : 1, ctl).then((r) => { // (off: one line, production's URL)
+  serverAnalyze(s.x.tps(g.toTPS(), komi), komi, 1, ctl).then((r) => {
     if (!live()) return;
     r = s.x.analysis(r);
     if (r?.engine !== 'syntaks') return fallback();
     const lines = (r.lines ?? [r]).map((l, i) => fromSyntaks(l, mover, i));
     S.eng = { thinking: false, src: 'syntaks', lines, multipv: !!r.multipv, depth: r.depth, ms: r.ms };
     setLines(s, key);
-    if (!ANALYSIS) return;
-    // Your misses the server's lines don't have: each judged exactly first (quickLine: it ends the game, or hands over a
-    // win in 1: nothing to search), so a second miss is never left at the solver's "no win ≤2"; the first that needs a
-    // search gets one of its own, once you stay here a moment.
-    let ask = null;
-    for (const p of S.pins.filter((x) => x.tags.includes('yours') && !lines.some((l) => l.move === x.move))) {
-      const pc = g.clone();
-      try { pc.play(p.move); } catch { continue; }
-      const q = quickLine(pc, p.move, mover, s.x.back);
-      if (q) { S.eng = { ...S.eng, lines: [...S.eng.lines, q] }; setLines(s, key); } else ask ||= { p, pc };
-    }
-    if (!ask) return;
-    const miss = ask.p, c = ask.pc;
-    setTimeout(() => {
-      // (live() alone is not enough: stepping away and back within the 400 ms gives the same key, and this visit's
-      // own search, under a new ctl, asks again)
-      if (!live() || ctl.signal.aborted) return;
-      serverAnalyze(s.x.tps(c.toTPS(), komi), komi, 1, ctl).then((cr) => {
-        if (!live() || cr?.engine !== 'syntaks') return; // (busy or refused: the solver's verdict stays)
-        cr = s.x.answer(cr);
-        S.eng = { ...S.eng, lines: [...S.eng.lines, fromChild(cr, miss.move, mover)] };
-        setLines(s, key);
-      }, () => {});
-    }, 400);
   }, fallback);
 }
-// Tiltak: line 1 streamed (repainted at most every 250 ms), then a short search of each candidate (its runner-ups seen
-// in the stream, the solver's wins, your miss): 2 on a mouse, 1 on a phone. Searches are by time (ms), never by
+// Tiltak: line 1 streamed (repainted at most every 250 ms). Searches are by time (ms), never by
 // nodes, so tiltak.stop() ends them at once.
 function runTiltak(s, key, g, plies) {
   const live = () => S === s && S.evalKey === key;
@@ -679,46 +644,23 @@ function runTiltak(s, key, g, plies) {
   S.eng = { thinking: true, src: 'tiltak', lines: [] };
   setLines(s, key);
   let lastPaint = 0;
-  const runnerUps = [];
   // If Tiltak can't load or crashes, use the solver instead of thinking forever.
   const fallback = () => { if (live() && S.eng?.src === 'tiltak' && S.eng.thinking) runSolver(s, key, plies); };
   // (Tiltak too sees the puzzle's own orientation, so its lines are an ordinary visit's turned: s.x.tps / s.x.answer)
   tiltak.analyze({ tps: s.x.tps(g.toTPS(), komi), size, komi, ms: 2000, onInfo: (r) => {
     if (!live()) return;
     r = s.x.answer(r);
-    const m = r.pv?.[0];
-    if (m && r.nodes >= 300 && !runnerUps.includes(m)) runnerUps.push(m);
     S.eng = { thinking: true, src: 'tiltak', lines: [fromTiltak(r, mover)], depth: r.depth, nodes: r.nodes };
     const now = performance.now(); if (now - lastPaint > 250) { lastPaint = now; setLines(s, key); }
-  } }).then(async (r) => {
+  } }).then((r) => {
     if (!live()) return;
     r = s.x.answer(r);
     if (!r || (!r.pv?.length && r.winProb == null)) return fallback();
-    const l1 = fromTiltak(r, mover);
-    const cands = ANALYSIS ? pickCandidates({ line1: l1.move, solver: S.sol, pinned: S.pins, runnerUps, max: finePointer.matches ? 2 : 1 }) : [];
-    S.eng = { thinking: false, more: cands.length > 0, src: 'tiltak', lines: [l1], depth: r.depth, nodes: r.nodes, ms: r.timeMs };
-    setLines(s, key);
-    for (const m of cands) {
-      const c = g.clone();
-      try { c.play(m); } catch { continue; }
-      let cl = quickLine(c, m, mover, s.x.back); // (ends the game or hands over a win in 1: Tiltak would only say "0%")
-      if (!cl) {
-        const cr = await tiltak.analyze({ tps: s.x.tps(c.toTPS(), komi), size, komi, ms: 600 }).catch(() => null);
-        if (!live()) return;
-        if (!cr) continue;
-        cl = fromChild(s.x.answer(cr), m, mover);
-      }
-      if (!live()) return;
-      S.eng = { ...S.eng, lines: [...S.eng.lines, { ...cl, cand: true }] };
-      setLines(s, key);
-    }
-    if (!live()) return;
-    S.eng = { ...S.eng, more: false };
+    S.eng = { thinking: false, src: 'tiltak', lines: [fromTiltak(r, mover)], depth: r.depth, nodes: r.nodes, ms: r.timeMs };
     setLines(s, key);
   }, fallback);
 }
-// Boards neither engine plays (and engine failures): the solver's forced-win line (9 plies); the solver's facts
-// (every win in 1 and 2, verdicts on the pinned moves) join it through setLines like any other line.
+// Boards neither engine plays (and engine failures): the solver's forced-win line (9 plies).
 async function runSolver(s, key, plies) {
   const live = () => S === s && S.evalKey === key;
   if (!live()) return;
@@ -735,26 +677,13 @@ async function runSolver(s, key, plies) {
     lines: win ? [{ move: res.pv[0], pv: res.pv, ev: { kind: 'win', n: Math.ceil(res.plies / 2), proven: true }, src: 'solver', tags: [] }] : [] };
   setLines(s, key);
 }
-// The panel's lines from what has arrived for this position, then the panel and the board's mark. A line you picked
-// stays picked by its move as lines arrive and reorder; otherwise line 1 is the one selected (a selection kept by move
-// when nobody chose it jumped to row 2 when the engine's rows came in above the puzzle's: five1 at its start).
+// The panel's line from what has arrived for this position.
 const canonG = new Map(); // size -> an empty Game, to canonicalise moves (parseMove/moveToPTN depend on the size only)
 function setLines(s, key) {
   if (S !== s || S.evalKey !== key) return;
   const cg = canonG.get(S.p.size) || canonG.set(S.p.size, new Game(S.p.size)).get(S.p.size);
-  const was = S.selUser ? S.lines[S.sel]?.move : null;
   S.lines = mergeLines(S.eng?.lines || [], S.sol, S.pins, 3, (m) => cg.canon(m));
-  S.sel = was == null ? 0 : Math.max(0, S.lines.findIndex((l) => l.move === was));
   renderEngine();
-  paintShapes();
-}
-// The board's mark for the analysis: PTN Ninja highlights the squares of line 1's move (ninja.js shapes), whichever line
-// is selected below it; the rest is in the text. Only for the position shown.
-function paintShapes() {
-  if (!ANALYSIS || !S || S.placeholder || S.status !== 'solved' || !S.posG) return;
-  const line = shownLine();
-  if (S.evalKey !== line.slice(0, S.view ?? line.length).join(' ')) return;
-  board.shapes?.(S.lines[0] ? [{ role: 'best', sqs: moveSquares(S.lines[0].move) }] : []);
 }
 
 // Play line L on the board, up to and including its move k (as your line).
@@ -767,6 +696,7 @@ async function playPV(L, k) {
   let pv; try { pv = legalPrefix(gameAt(line.slice(0, at)), S.lines?.[L]?.pv); } catch { return; }
   if (!pv.length) return;
   k = Math.min(k, pv.length - 1);
+  if (ana) return ana.play(line, at, pv.slice(0, k + 1));
   const official = officialLine();
   const prefix = S.onBranch && S.branch && at > S.branch.at ? S.branch.moves.slice(0, at - S.branch.at) : [];
   const base = S.onBranch && S.branch ? Math.min(at, S.branch.at) : at;
@@ -784,30 +714,16 @@ async function playPV(L, k) {
 
 // Load a line onto the board and show the position after `idx` plies (no animation).
 // (lines.js: a newer call made while this one's load is still waiting wins, so rapid line switches end on the last one)
-function showLine(line, idx) { return showLineOn(board, S, line, idx, ptnFor); }
+function showLine(line, idx) { return showLineOn(board, S, line, idx, ptnFor, { prefix: !!ana }); }
 
 // p: the puzzle as shown (oriented by loadById, pagesym.js); p0: the same puzzle as the server sent it.
-// The opponent's threats shown or not (the analysis view's Threats button, or x): their line under the engine lines. Off
-// with every new puzzle (S.thr unset); kept while stepping through this one.
-function toggleThreats() {
-  if (!ANALYSIS || !S || S.placeholder || S.status !== 'solved') return;
-  S.thr = !S.thr;
-  renderEngine();
-}
-// x: the Threats button's key (as on Lichess), only while the analysis view is shown, never in a field or with a modifier
-window.addEventListener('keydown', (e) => {
-  if (!ANALYSIS || e.key !== 'x' || e.ctrlKey || e.metaKey || e.altKey || e.repeat || pend) return;
-  if (e.target?.closest?.('input, select, textarea, [contenteditable]') || $('#view-puzzle').classList.contains('hidden')) return;
-  if (!S || S.placeholder || S.status !== 'solved' || !$('#moves [data-thr]')) return;
-  e.preventDefault(); toggleThreats();
-});
-
 async function start(p, theme = '', p0 = p) {
   if (S?.free) leaveFree(S, 'left'); // (its engine stops; nothing to send)
   abandonCheck(S); // leaving a puzzle whose check is still running (any route: Next, a link, a filter change)
   for (const r of runningOn) if (r.p.id === p.id) abandonCheck(r, { again: true }); // (leftRunsOn: no second try while it runs on)
   board.forget(); // nothing begun on the last puzzle's board (stones in hand, a held number key, a touch) carries over
   dropPending(); // a move held on the last puzzle is gone with it (the new position is loaded below)
+  ana?.leave();
   engine.interrupt(); tiltak.stop(); anaCtl?.abort(); // nothing from the previous puzzle should still be thinking
   const g = Game.fromTPS(p.tps, p.komi || 0);
   const hist = p.meta?.history || [];
@@ -1619,6 +1535,7 @@ function slowSolve(canon, tMove, node) {
 
 // After the puzzle the board is free: play any legal move, for either side, from any position.
 async function openExploration() {
+  if (anaReady && !ana) { const s = S; await anaReady; if (S !== s) return; }
   await board.ui({ disableBoard: false, dropOnStray: true }); // roads are drawn only where one is complete (the board does that by itself)
   await board.setPlayer(gameAt(shownLine().slice(0, S.view ?? shownLine().length)).toMove);
   renderAll();
@@ -1626,6 +1543,7 @@ async function openExploration() {
 }
 
 async function explore(ptn) {
+  if (ana) board.iframe?.blur(); // (the page's keys again; only after a finished move)
   const line = shownLine();
   const at = S.view ?? line.length;
   const base = line.slice(0, at);
@@ -1638,6 +1556,7 @@ async function explore(ptn) {
   if (S.onBranch && S.branch && at <= S.branch.at && at < official.length && official[at] === canon) { // the solution's own move from the shared prefix
     S.onBranch = false; S.view = at + 1 >= official.length ? null : at + 1; await showLine(official, at + 1); return afterExplore();
   }
+  if (ana) return ana.explored([...base, canon]);
   if (S.onBranch && S.branch && at === line.length) S.branch.moves.push(canon); // extend your line
   else {
     const branchAt = S.onBranch && S.branch ? Math.min(at, S.branch.at) : at;
@@ -1657,10 +1576,11 @@ async function afterExplore() {
   const line = shownLine();
   const g = gameAt(line.slice(0, S.view ?? line.length));
   await board.setPlayer(g.toMove);
-  renderAll();
+  if (!ana) renderAll();
   runEngine();
 }
 async function backToSolution() {
+  if (ana) return ana.back();
   // Return to where your line split off (not the end of the solution, a finished game where no move can be played).
   const at = Math.min(S.branch?.at ?? officialLine().length, officialLine().length);
   S.branch = null; S.onBranch = false; S.loadedKey = null;
@@ -1761,10 +1681,11 @@ async function viewPly(i, branch = S.onBranch) {
   if (!S || S.placeholder) return;
   if (S.playOn || S.free) return; // a play-on game is played, not browsed (a free game too)
   if (S.status === 'solved') {
-    S.onBranch = !!(branch && S.branch);
+    S.onBranch = !!(branch && S.branch) && !(ana && i <= S.branch.at); // (back at the fork: the solution again)
     const line = shownLine();
     i = Math.max(0, Math.min(line.length, i));
     S.view = i === line.length ? null : i;
+    ana?.show(); // (the panel first, then the board)
     await showLine(line, i);
     return afterExplore();
   }
@@ -1788,101 +1709,19 @@ const PLACEHOLDER = {
   p: { id: '', size: 5, themes: [], meta: {}, komi: 0, tps: 'x5/x5/x5/x5/x5 1 1', rating: 0, attempts: 0 },
 };
 
-// Engine lines at the top of the move panel (the analysis view), in the look of Gaelet's and PTN Ninja's lists, with no
-// panel of their own: a header (the engine's name, small; the verdict on the position, large; a thin chance bar only
-// when the verdict is a chance), then up to three lines on hairline rules, each an evaluation chip (filled in the colour
-// of the side ahead, its number spoken for that side, as the header's), the line's moves numbered as the move list
-// numbers them (click one to play the line up to there) and its tags, then the opponent's threats in one short red line.
-// Docked on a phone: a row of two-part chips (evaluation | move), and under it the selected line's moves.
-// The threats (the red line here) are off by default, as on Lichess (Sasha,
-// 2026-11-22: "threat should be toggle-able (and off by default) like on lichess"): a small Threats button beside the
-// lines, or x, shows them (S.thr). Each puzzle starts with them off (S is new); stepping through it keeps them as set.
-// Their line's room is held either way, so nothing above it moves when they come and go.
-const TAG_WORDS = { puzzle: 'the puzzle’s move', yours: 'your move', played: 'played in the game' };
+// The engine's source, as a link (production's row; the analysis view's header)
 const SRC = {
   syntaks: (t) => `<a class="src" href="https://github.com/Ciekce/syntaks" target="_blank" rel="noopener" title="Evaluation by Syntaks, a 6×6 engine by Ciekce and contributors, running on the puzzle server${t}">Syntaks</a>`,
   tiltak: (t) => `<a class="src" href="https://github.com/MortenLohne/tiltak" target="_blank" rel="noopener" title="Evaluation by Tiltak, running in your browser${t}">Tiltak</a>`,
   solver: (t) => `<span class="src" title="tinue’s own solver: proven wins only${t}">solver</span>`,
 };
-const listAnd = (xs) => xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs.at(-1);
-// The opponent's threats (the solver's facts, exact): { short: "Tak by Black: a4 2b3+" | "Tinuë by Black: a4 e2" |
-// "Black threatens: d1" (a win on flats), long: "Black threatens a road: a4 and 2b3+." (its title, and what a screen reader says) } or null
-function threatText() {
-  const sol = S?.sol, g = S?.posG;
-  if (!sol?.threats?.length || !g) return null;
-  const them = 3 - g.toMove, ts = threatGroups(sol.threats, g.size), moves = ts.map(esc);
-  if (sol.tinue) return { short: `Tinuë by ${colorName(them)}: ${moves.join(' ')}`, long: `${colorName(them)} has tinuë: ${listAnd(moves)}.` };
-  const h = g.clone(); h.toMove = them;
-  const road = ts.every((t) => { try { const u = h.apply(h.parseMove(t)); const r = h.result(); h.undo(u); return r?.kind === 'road'; } catch { return false; } });
-  return { short: `${road ? `Tak by ${colorName(them)}` : `${colorName(them)} threatens`}: ${moves.join(' ')}`, long: `${colorName(them)} threatens ${road ? 'a road' : 'to win'}: ${listAnd(moves)}.` };
-}
 // White's chance for the bar (null: no evaluation to show)
 const whiteChance = (ev, mover) => ev.kind === 'prob' ? (mover === 1 ? ev.p : 1 - ev.p)
   : ev.kind === 'win' ? +(mover === 1) : ev.kind === 'loss' ? +(mover !== 1) : null;
-// A move, its parts quietly told apart (analysis.js ptnParts): count and drops muted, direction teal, S/C/* bold
-const mvHtml = (ptn) => ptnParts(ptn).map((x) => x.c === 'q' ? esc(x.t) : `<i class="${x.c}">${esc(x.t)}</i>`).join('');
-function engineMarkup(docked = DOCK_MQ.matches && S?.status === 'solved') {
-  if (!S || S.status !== 'solved' || !(S.eng || S.eval)) return '';
-  if (!ANALYSIS) return engineRow();
-  const mover = S.posG?.toMove, ply0 = S.posG?.ply ?? 0, lines = S.lines || [], l1 = lines[0], e = S.eng || {};
-  const busy = e.thinking || e.more;
-  const pvHtml = (L, pv) => numberedPV((pv || []).slice(0, 8), ply0)
-    .map(({ num, ptn }, k) => `${num ? `<span class="mn">${num}</span>` : ''}<button class="pvm" data-pv="${L}.${k}">${mvHtml(ptn)}</button>`).join('');
-  let verdict = '', pw = null;
-  if (S.eval?.kind === 'over') verdict = S.eval.winner === 0 ? 'Draw' : `${colorName(S.eval.winner)} won`;
-  // (no line, but the solver's exact tinuë: the opponent wins in 1 whatever is played)
-  else if ((!l1 || l1.ev.kind === 'pending') && S.sol?.tinue && mover) verdict = `${colorName(3 - mover)} wins in 1`;
-  else if (!l1 || l1.ev.kind === 'pending') verdict = e.none ? `<span class="muted">${/inconclusive/i.test(e.none) ? 'No win found' : 'No forced win'}</span>` : busy ? '<span class="muted">…</span>' : '';
-  else {
-    const ev = l1.ev, who = (me) => colorName(me ? mover : 3 - mover);
-    pw = whiteChance(ev, mover);
-    verdict = (ev.kind === 'win' ? `${who(true)} wins in ${ev.n}` : ev.kind === 'loss' ? `${who(false)} wins${ev.n ? ` in ${ev.n}` : ''}`
-      : ev.kind === 'nowin' ? `No forced win in ${ev.n}` : Math.abs(pw - 0.5) < 0.05 ? 'Even' : `${pw > 0.5 ? 'White' : 'Black'} ${Math.round(Math.max(pw, 1 - pw) * 100)}%`)
-      + (busy ? '<span class="muted dots" title="Still searching">…</span>' : '');
-  }
-  // the bar: only for a chance (a forced result says it all), never in the dock
-  const bar = l1?.ev.kind === 'prob' && pw != null && !docked ? `<span class="cbar" title="White’s chances"><i style="width:${(pw * 100).toFixed(1)}%"></i></span>` : '';
-  const detail = [e.depth ? `depth ${e.depth}` : '', e.nodes ? `${e.nodes} nodes` : '', e.ms ? `${e.ms} ms` : ''].filter(Boolean).join(', ');
-  const over = S.eval?.kind === 'over'; // (a finished game: the verdict only, no source)
-  const src = over ? '' : e.src === 'solver' ? `<span class="src" title="tinue’s own solver: proven wins only">${e.down ? 'Engine unavailable' : 'Solver'}</span>`
-    : SRC[e.src]?.(detail ? ` (${detail})` : '') || '';
-  const label = (l) => { const c = chipLabel(l.ev, mover); return `${l.move}${l.tags.map((t) => TAG_WORDS[t] ? ', ' + TAG_WORDS[t] : '').join('')}: ${c.side ? colorName(c.side) + ' ' : ''}${c.text}${l.ev.proven ? ', proven' : ''}${l.cand ? ' (a candidate move, searched on its own)' : ''}`; };
-  const ev = (l) => { const c = chipLabel(l.ev, mover); return [c, `s${c.side}${l.ev.proven ? ' pr' : ''}`]; };
-  const tt = S.thr ? threatText() : null, threatP = tt ? `<p class="threat" title="${tt.long}" aria-label="${tt.long}">${tt.short}</p>` : '';
-  const thrB = `<button type="button" class="thr-t" data-thr aria-pressed="${!!S.thr}" title="The opponent’s threats (x)">Threats</button>`;
-  if (docked) {
-    const sel = lines[S.sel] || l1;
-    const seg = (l, i) => { const [c, k] = ev(l); return `<button class="chip" data-line="${i}" aria-pressed="${i === S.sel}" aria-label="${esc(label(l))}" title="${esc(label(l))}"><span class="ev ${k}">${esc(c.text)}</span><span class="mv">${mvHtml(l.move)}</span></button>`; };
-    const rowA = lines.length ? lines.map(seg).join('') + (busy ? '<span class="muted">…</span>' : '') : `<b class="vd">${verdict}</b>`;
-    // (the threat line is the third row, in the dock's held room, so it is never behind the dock; its button ends the
-    // second row, a finger's size, where the third row's 17 px would be too small)
-    return `<div class="eng ana docked"><div class="chips" role="group" aria-label="Engine lines">${rowA}</div>`
-      + `<div class="eng-b"><span class="pvline">${sel ? pvHtml(lines.indexOf(sel), sel.pv) : ''}</span>${src}${thrB}</div>${threatP}</div>`;
-  }
-  const chip = (l, i) => { const [c, k] = ev(l); return `<button class="chip ${k}" data-line="${i}" aria-pressed="${i === S.sel}" aria-label="${esc(label(l))}" title="${esc(label(l))}">${esc(c.text)}</button>`; };
-  const tags = (l) => l.tags.map((t) => `<span class="tag ${t}">${t}</span>`).join('');
-  const rows = lines.map((l, i) => `<div class="ln${i === S.sel ? ' sel' : ''}" data-line="${i}">${chip(l, i)}<span class="pvline">${pvHtml(i, l.pv)}</span>${tags(l)}</div>`).join('');
-  // The lines' room (four lines and the threat line, analysis.css) is held at one height for the whole analysis, a
-  // finished game's position included, so the step buttons below never move; the threat line (the Threats button, then
-  // the threats while shown) sits outside the rows' scroller, so a fifth row never pushes it out of sight.
-  return `<div class="eng ana"><div class="eng-h">${src}<b class="vd">${verdict}</b></div>${bar}`
-    + `<div class="lns"><div class="rws" role="group" aria-label="Engine lines">${rows}</div><div class="thr">${thrB}${threatP}</div></div></div>`;
-}
-// After the lines are drawn: a line's moves fade at the row's edge only when they overflow it (analysis.css
-// .pvline.of), and in the dock the selected chip is scrolled into the chips' row (a 4th line, yours, sat off screen).
-function fadeLong() {
-  for (const el of document.querySelectorAll('#moves .eng.ana .pvline')) el.classList.toggle('of', el.scrollWidth > el.clientWidth + 1);
-  // (beside the board: the selected row kept in sight in the rows' scroller)
-  const rws = document.querySelector('#moves .eng.ana .rws'), cur = rws?.querySelector('.ln.sel');
-  if (cur) { const a = rws.getBoundingClientRect(), b = cur.getBoundingClientRect(); if (b.bottom > a.bottom) rws.scrollTop += b.bottom - a.bottom; else if (b.top < a.top) rws.scrollTop -= a.top - b.top; }
-  const row = document.querySelector('#moves .eng.ana.docked .chips'), on = row?.querySelector('[aria-pressed="true"]');
-  if (!on) return;
-  const a = row.getBoundingClientRect(), b = on.getBoundingClientRect();
-  if (b.right > a.right) row.scrollLeft += b.right - a.right + 8; else if (b.left < a.left) row.scrollLeft -= a.left - b.left + 8;
-}
-// The analysis view off: production's engine row (main before the analysis view), one compact line at the top of the
+// Production's engine row, one compact line at the top of the
 // panel: line 1's chance bar and who's better, the source, then line 1's moves as buttons (click to play it).
 function engineRow() {
+  if (!S || S.status !== 'solved' || !(S.eng || S.eval)) return '';
   const mover = S.posG?.toMove, l1 = S.lines?.[0], e = S.eng || {};
   let lead = '', pv = '';
   if (S.eval?.kind === 'over') lead = S.eval.winner === 0 ? 'Drawn on flats' : `${colorName(S.eval.winner)} won`;
@@ -1902,18 +1741,16 @@ function engineRow() {
 function renderEngine() {
   const slot = document.querySelector('#moves .eng-slot');
   if (!slot) return renderAll();
-  const html = engineMarkup(!!slot.closest('.dock'));
-  if (slot._html !== html) { const f = pvFocused(); slot.innerHTML = html; slot._html = html; refocusPV(f); fitDock(); if (ANALYSIS) fadeLong(); }
+  const html = engineRow();
+  if (slot._html !== html) { const f = pvFocused(); slot.innerHTML = html; slot._html = html; refocusPV(f); fitDock(); }
 }
 // After clicking a move in a line, the lines are redrawn for the new position: keep keyboard focus on line 1's first
-// move (Enter again steps further along), or on Forward while the engine is still thinking; a chip keeps its focus.
-const pvFocused = () => { const a = document.activeElement; return !a?.closest?.('#moves') ? null : a.matches('.chip') ? 'chip:' + a.dataset.line : a.matches('[data-thr]') ? 'thr' : a.closest('[data-pv]') ? 'pv' : null; };
+// move (Enter again steps further along), or on Forward while the engine is still thinking.
+const pvFocused = () => { const a = document.activeElement; return !a?.closest?.('#moves') ? null : a.closest('[data-pv]') ? 'pv' : null; };
 let pvFollow = false; // focus is parked on Forward until the engine's new line arrives
 const refocusPV = (was) => {
   const onFwd = !!document.activeElement?.matches?.('#moves [data-step="next"]');
   const pv0 = $('#moves [data-pv="0.0"]');
-  if (was === 'thr') return $('#moves [data-thr]')?.focus(); // (the Threats button keeps its focus)
-  if (was?.startsWith('chip:') && !pvFocused()) { const c = $(`#moves .chip[data-line="${was.slice(5)}"]`) || $('#moves .chip'); if (c) return c.focus(); }
   if (was && !pvFocused()) { if (pv0) pv0.focus(); else { $('#moves [data-step="next"]')?.focus(); pvFollow = true; } }
   else if (pvFollow && onFwd && pv0) { pv0.focus(); pvFollow = false; }
   else if (pvFollow && !onFwd) pvFollow = false;
@@ -1926,7 +1763,8 @@ const shownOver = () => {
   const line = shownLine(), g = gameAt(line.slice(0, S.view ?? line.length)), r = g.result();
   return r && { ...r, dragon: r.kind === 'road' && g.hasRoad(1) && g.hasRoad(2) };
 };
-const overNote = (r) => `${!r.winner ? 'A draw' : r.dragon ? `${colorName(r.winner)} completed both roads at once, and the player who moved wins (the dragon clause)` : `${colorName(r.winner)} ${r.kind === 'road' ? 'made a road' : 'won on flats'}`}. `
+const overText = (r) => !r.winner ? 'A draw' : r.dragon ? `${colorName(r.winner)} completed both roads at once, and the player who moved wins (the dragon clause)` : `${colorName(r.winner)} ${r.kind === 'road' ? 'made a road' : 'won on flats'}`;
+const overNote = (r) => `${overText(r)}. `
   + `Step back${finePointer.matches ? ' (←)' : ''} or click a move to explore.`;
 // A win outside the puzzle's line: proven by the search, or won on the board against an engine (play on).
 const slowWinText = (w) => {
@@ -2024,7 +1862,7 @@ const playOnUnratedText = (u) => u.why === 'tiltak' ? 'Not rated: Tiltak defende
 // dock's line is seen).
 const unratedNote = () => S.notCounted ? notCountedText() : uncheckedText() || (S.casualWhy === 'tiltak' ? 'Not rated: Tiltak defended.'
   : S.casual ? 'Not rated: you used a hint.' : '');
-const dockNoteText = () => [S.slowWin && slowWinText(S.slowWin) + '.', unratedNote(), shownOver() && 'Game over here. Step back with ◀ to explore.'].filter(Boolean).join(' ');
+const dockNoteText = () => [S.slowWin && slowWinText(S.slowWin) + '.', unratedNote(), !ana && shownOver() && 'Game over here. Step back with ◀ to explore.'].filter(Boolean).join(' ');
 // The feedback card (a live region). Returns whether Next puzzle should take keyboard focus once it is drawn.
 function renderFeedback(mood, delta) {
   const fb = $('#feedback');
@@ -2089,7 +1927,7 @@ function renderFeedback(mood, delta) {
     const slow = S.slowWin ? `${slowWinText(S.slowWin)}${S.slowWin.fastest ? `; the puzzle’s line plays ${esc(S.slowWin.fastest)} instead` : ''}. ` : '';
     const why = unratedNote();
     const note = slow + (why && why + ' ')
-      + (shownOver() ? overNote(shownOver()) : S.casualWhy === 'hint' ? '' : `Play any move to explore${finePointer.matches ? ', or step through the line with ← and →' : ''}.`);
+      + (!ana && shownOver() ? overNote(shownOver()) : S.casualWhy === 'hint' ? '' : `Play any move to explore${finePointer.matches ? ', or step through the line with ← and →' : ''}.`);
     fbHtml = `<div class="icon ${S.outcome === 'clean' ? 'good' : 'bad'}">${S.outcome === 'clean' ? '✓' : '✗'}</div><div class="body">
       <h2>${title}<span class="dslot"></span></h2><p>${note}</p></div>
       <div class="actions"><button class="primary" data-act="next">Next puzzle</button></div>`;
@@ -2230,12 +2068,11 @@ function showTag() {
 // dim; when its last plies are a line the game never played (unplayedPlies), a divider marks where the game
 // leaves off and those plies are dashed-underlined; your misses sit struck-through in the cell of the move you
 // were looking for, and your own line is an indented row at its branch point. Click any move to see it.
-// On phones, after the puzzle, the result, engine and step buttons dock below it (docked).
-function renderMoves(docked, delta, focusNext) {
+// viewIdx: the plies shown (-1: no move is marked); rowsAt(i): the rows that go under the row of the move that is ply i.
+function listRows(viewIdx, rowsAt) {
   const { p } = S;
   const official = officialLine();
   const startPly = S.hist.length ? 0 : Game.fromTPS(p.tps).ply;
-  const viewIdx = S.view ?? shownLine().length;
   const onShared = (i) => !S.onBranch || (S.branch && i + 1 <= S.branch.at); // official moves also on your line
   const po = S.playOn || S.free; // a play-on game shows after the puzzle's moves, in italics, instead of its move as a miss (a free game too)
   const missesAt = (k) => S.misses.filter((x) => x.at === k && !(po && x.at === po.at && x.ptn === po.miss)).map((x) => `<span class="miss" title="Not the move">${esc(x.ptn)}</span>`).join('');
@@ -2251,15 +2088,6 @@ function renderMoves(docked, delta, focusNext) {
   if (po) po.line.forEach((m, j) => cells.push({ ply: startPly + official.length + j, i: official.length + j,
     html: `${j ? '' : missesAt(S.moves.length)}<span class="mv po" title="${S.free ? `Played on against ${S.free.name}` : `Played out against ${defenderName(po)}`}">${esc(m)}</span>` }));
   else if (S.misses.some((x) => x.at === S.moves.length)) cells.push({ ply: startPly + official.length, i: official.length, html: missesAt(S.moves.length) });
-  const branchRow = () => {
-    const b0 = S.branch.at;
-    const moves = S.branch.moves.map((m, j) => {
-      const ply = startPly + b0 + j;
-      const num = ply % 2 === 0 ? `${Math.floor(ply / 2) + 1}.` : j === 0 ? `${Math.floor(ply / 2) + 1}…` : '';
-      return `${num ? `<span class="num">${num}</span>` : ''}<span class="mv ${S.onBranch && b0 + j + 1 === viewIdx ? 'cur' : ''}" data-b="${b0 + j + 1}">${esc(m)}</span>`;
-    }).join(' ');
-    return `<div class="mrow branch"><span class="branch-label">Your line</span> ${moves} <button class="link back" data-act2="back">Back to the solution</button></div>`;
-  };
   const gameEnd = `<div class="mrow game-end">Below: a line not played in the game</div>`;
   let rows = cut === 0 ? gameEnd : ''; // the whole history is the line (clamped): divider before the first move
   for (let c = 0; c < cells.length; ) {
@@ -2273,13 +2101,27 @@ function renderMoves(docked, delta, focusNext) {
     rows += `<span class="mnum">${moveNo}</span><span class="mcell">${white ? white.html : '<span class="dots">…</span>'}</span><span class="mcell">${black ? black.html : ''}</span>`;
     if (cut > 0 && [white, black].some((x) => x && x.i + 1 === cut)) rows += gameEnd;
     // Your line goes under the row it branches from, including from White's move (replacing Black's reply).
-    if (S.branch && [white, black].some((x) => x && S.branch.at === x.i + 1)) rows += branchRow();
+    for (const x of [white, black]) if (x) rows += rowsAt(x.i + 1);
     c += white && black ? 2 : 1;
   }
-  if (S.branch && S.branch.at === 0) rows = branchRow() + rows;
+  return rowsAt(0) + rows;
+}
+// On phones, after the puzzle, the result, engine and step buttons dock below the list (docked).
+function renderMoves(docked, delta, focusNext) {
+  const viewIdx = S.view ?? shownLine().length;
+  const branchRow = () => {
+    const b0 = S.branch.at, startPly = S.hist.length ? 0 : Game.fromTPS(S.p.tps).ply;
+    const moves = S.branch.moves.map((m, j) => {
+      const ply = startPly + b0 + j;
+      const num = ply % 2 === 0 ? `${Math.floor(ply / 2) + 1}.` : j === 0 ? `${Math.floor(ply / 2) + 1}…` : '';
+      return `${num ? `<span class="num">${num}</span>` : ''}<span class="mv ${S.onBranch && b0 + j + 1 === viewIdx ? 'cur' : ''}" data-b="${b0 + j + 1}">${esc(m)}</span>`;
+    }).join(' ');
+    return `<div class="mrow branch"><span class="branch-label">Your line</span> ${moves} <button class="link back" data-act2="back">Back to the solution</button></div>`;
+  };
+  const rows = ana && S.status === 'solved' ? '' : listRows(viewIdx, (i) => S.branch?.at === i ? branchRow() : '');
   const mv = $('#moves');
   const prevScroll = mv.querySelector('.mscroll')?.scrollTop ?? 0;
-  const engineHtml = engineMarkup(docked);
+  const engineHtml = engineRow();
   const fa = mv.contains(document.activeElement) ? document.activeElement : null;
   const navFocus = fa?.dataset.step ? `[data-step="${fa.dataset.step}"]` : null;
   const hadNext = document.activeElement?.dataset?.act === 'next'; // the dock's or the card's: keep it across layout flips
@@ -2289,13 +2131,17 @@ function renderMoves(docked, delta, focusNext) {
   const dockHead = notice ? `<span class="icon bad" aria-hidden="true">!</span><b>${esc(notice.title)}</b>`
     : `<span class="icon ${clean ? 'good' : 'bad'}" aria-hidden="true">${clean ? '✓' : '✗'}</span><b>${solvedTitle()}${delta}</b>`;
   const dockNote = notice ? esc(notice.body) : dockNoteText();
-  const engSlot = `<div class="eng-slot${ANALYSIS ? '' : ' row'}">${engineHtml}</div>`;
+  if (ana && S.status === 'solved') {
+    ana.mount({ docked, head: dockHead, note: dockNote, urgent: !!notice });
+    if (focusNext || hadNext) nextBtn()?.focus();
+    return;
+  }
+  const engSlot = `<div class="eng-slot row">${engineHtml}</div>`;
   const scroller = `<div class="mscroll" role="group" aria-label="Moves"><div class="mtable">${rows}</div></div>`;
   const nav = `<div class="nav"><button data-step="first" title="Start" aria-label="Start">⏮</button><button data-step="prev" title="Back (←)" aria-label="Back">◀</button><button data-step="next" title="Forward (→)" aria-label="Forward">▶</button><button data-step="last" title="Current position" aria-label="Current position">⏭</button>${S.status === 'solved' ? '<a class="navlink" data-ninja target="_blank" rel="noopener" title="Open this line in PTN Ninja" aria-label="Open this line in PTN Ninja">↗</a>' : ''}${S.view != null ? '<span class="muted">viewing an earlier position</span>' : ''}</div>`;
   mv.innerHTML = docked ? scroller + `<div class="dock"><div class="dock-res">${dockHead}<button class="primary" data-act="next">Next puzzle</button>${dockNote ? `<p>${dockNote}</p>` : ''}</div>${engSlot}${nav}</div>`
     : engSlot + scroller + nav;
   fitDock();
-  if (ANALYSIS) fadeLong();
   if (dockRO) { dockRO.disconnect(); const d = mv.querySelector('.dock'); if (d) dockRO.observe(d); }
   if (navFocus) mv.querySelector(navFocus)?.focus();
   if (focusNext || hadNext) nextBtn()?.focus();
@@ -2315,18 +2161,10 @@ function renderMoves(docked, delta, focusNext) {
 
 $('#moves').addEventListener('click', (e) => {
   if (!S || S.placeholder) return;
+  if (ana?.click(e)) return;
   if (e.target.closest('[data-act2="back"]')) return backToSolution();
   const pvb = e.target.closest('[data-pv]');
   if (pvb) { const [L, k] = pvb.dataset.pv.split('.').map(Number); return playPV(L, k); }
-  // a line's chip (or its row): select it (its moves in the dock); the selected chip again
-  // plays its first move
-  if (ANALYSIS && e.target.closest('[data-thr]')) return toggleThreats();
-  const ln = ANALYSIS && e.target.closest('[data-line]');
-  if (ln && S.status === 'solved') {
-    const L = +ln.dataset.line;
-    if (L === S.sel && ln.matches('.chip')) return playPV(L, 0);
-    S.sel = L; S.selUser = true; renderEngine(); return;
-  }
   const m = e.target.closest('[data-i]');
   if (m) return viewPly(+m.dataset.i, false);
   const b = e.target.closest('[data-b]');

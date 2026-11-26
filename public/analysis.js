@@ -345,7 +345,7 @@ export function stackPiece(len, z, n, wall = false, up = false) {
 // that stops at that ring, so three threats into one square read as one target with tails. The stones an analysis
 // line's spread carries and drops (its count discs) are drawn last of all (.lb), so no threat covers a count.
 // The Rush end screen's pictures (rush-look.js) add two roles drawn as strongly as line 1, without casings unless the
-// item asks for one (cs; shown only where a board theme needs it, rush-theme.js): 'bad', the
+// item asks for one (strength: an item's opacity; none: as before) (cs; shown only where a board theme needs it, rush-theme.js): 'bad', the
 // move played when it was wrong (red), under 'good', the puzzle's move (green); there two moves can share a square or a
 // line, so an item may carry r (a placement ring's radius, .42 unless given), shift (a spread's arrow moved sideways by that much of a square, so two along one
 // line both show) and lead (the count of stones carried moved that far along its own arrow, so two spreads off one
@@ -363,7 +363,7 @@ const f2 = (x) => +x.toFixed(3);
 export function shapesSvg(list, n, M) {
   const at = (sq) => { const [dc, dr] = dispPoint(sq, n, M); return [dc + 0.5, n - 1 - dr + 0.5]; };
   const out = [], ringed = new Set(), labels = [];
-  for (const { shape: s, role = 'alt', color = 1, r: r0, shift = 0, lead = 0, cs: wantCs = false } of [...(list || [])].filter((x) => x?.shape).sort((a, b) => (ORDER[a.role] ?? 1) - (ORDER[b.role] ?? 1))) {
+  for (const { shape: s, role = 'alt', color = 1, r: r0, shift = 0, lead = 0, cs: wantCs = false, strength } of [...(list || [])].filter((x) => x?.shape).sort((a, b) => (ORDER[a.role] ?? 1) - (ORDER[b.role] ?? 1))) {
     const strong = STRONG.has(role), thin = role === 'threat', rw = CASED[role] ?? (wantCs ? 0.09 : undefined), cased = rw != null;
     const lay = cased && !wantCs; // (an asked-for casing (Rush's) leaves the counts and drops where they were)
     const r = r0 ?? (thin ? THREAT_R : 0.42);
@@ -411,8 +411,9 @@ export function shapesSvg(list, n, M) {
         put(`<circle class="dd" cx="${f2(cx)}" cy="${f2(cy)}" r=".14"/><text x="${f2(cx)}" y="${f2(cy)}">${k}</text>`);
       }
     }
-    out.push(`<g class="sh ${role}">${cs}${g}</g>`);
-    if (lb) labels.push(`<g class="sh lb ${role}">${lb}</g>`);
+    const op = strength == null ? '' : ` style="opacity:${f2(strength)}"`;
+    out.push(`<g class="sh ${role}"${op}>${cs}${g}</g>`);
+    if (lb) labels.push(`<g class="sh lb ${role}"${op}>${lb}</g>`);
   }
   return out.join('') + labels.join('');
 }
@@ -428,4 +429,97 @@ export function threatGroups(threats, n) {
     if (!have || w < have.w) out.set(k, { t, w });
   }
   return [...out.values()].map((x) => x.t);
+}
+
+// ---------- the analysis view (analysis-view.js) ----------
+// The lines that get a row: the first n, the last of them giving way to your miss when it isn't among them.
+export function fitRows(lines, n) {
+  const out = lines.slice(0, n), yours = (l) => l.tags?.includes('yours');
+  const y = !out.some(yours) && lines.slice(n).find(yours);
+  if (y && n > 1) out[n - 1] = y;
+  return out;
+}
+// An evaluation seen from the other side, a move later (down: what the mover's move leads to) or a move earlier. null: it
+// says nothing there (the game is over, or "no forced win").
+function turnEv(ev, down) {
+  if (ev?.kind === 'prob') return { kind: 'prob', p: 1 - ev.p };
+  if (ev?.kind === 'win') { const n = ev.n - (down ? 1 : 0); return n > 0 ? { ...ev, kind: 'loss', n } : null; }
+  if (ev?.kind === 'loss') return ev.n || !down ? { ...ev, kind: 'win', n: ev.n + (down ? 0 : 1) } : null;
+  return null;
+}
+// A line's own answer one ply on, after its first move was played: the rest of it, for the side then to move (move null:
+// only its evaluation is left). null: nothing to carry.
+export function childLine(l) {
+  const ev = turnEv(l?.ev, true);
+  return ev && { move: l.pv[1] ?? null, pv: l.pv.slice(1), ev, src: l.src, depth: l.depth, tags: [], prov: true };
+}
+// The other way: the best line after `move`, as the line that begins with it.
+export function parentLine(l, move) {
+  const ev = turnEv(l?.ev, false);
+  return ev && { move, pv: [move, ...(l.pv || [])], ev, src: l.src, depth: l.depth, tags: [], prov: true };
+}
+// Of two engine answers about one position, the one to keep: a finished one, then the deeper, then the one with more lines.
+export function betterEntry(a, b) {
+  if (!a || !b) return a || b;
+  const k = (e) => [e.done ? 1 : 0, e.depth ?? 0, e.lines?.length ?? 0], x = k(a), y = k(b);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i] ? a : b;
+  return b;
+}
+// The threats that are roads (g: the position, its side to move the one threatened).
+export function roadThreats(threats, g) {
+  const h = g.clone(); h.toMove = 3 - g.toMove;
+  return (threats || []).filter((t) => { try { const u = h.apply(h.parseMove(t)), r = h.result(); h.undo(u); return r?.kind === 'road'; } catch { return false; } });
+}
+// What the board shows (shapesSvg's list): the picked line strong, the others near it thinner, fading over a 10-point gap
+// in chance and none past it; beside a win only other wins (beside a proven one, proven), never a losing move beside
+// another. Then the threats. sel: the picked row's index.
+export function arrowsFor(lines, threats, sel, g) {
+  const n = g.size, color = g.ply < 2 ? 3 - g.toMove : g.toMove, out = [], best = lines[0], chance = (l) => l.ev.kind === 'prob' ? l.ev.p : null;
+  const rings = new Map(); // square -> rings on it
+  const add = (l, role, strength) => {
+    let shape = null; try { shape = moveShape(l.move, n, g); } catch {}
+    if (!shape) return;
+    const it = { shape, role, color, strength };
+    if (shape.kind === 'place') { const k = rings.get(shape.sq) || 0; rings.set(shape.sq, k + 1); if (k > 1) return; if (k) it.r = ALT_IN; }
+    out.push(it);
+  };
+  const s = lines[sel] || best;
+  if (s) add(s, s.tags?.includes('yours') ? 'yours' : 'best');
+  for (const l of lines) {
+    if (l === s || !l.move) continue;
+    if (l === best && l.ev.kind !== 'pending') { add(l, 'alt', 0.7); continue; }
+    if (best.ev.kind === 'win') { if (l.ev.kind === 'win' && (l.ev.proven || !best.ev.proven)) add(l, 'alt', 0.6); continue; }
+    if (l.ev.kind === 'win') { add(l, 'alt', 0.7); continue; }
+    const gap = chance(best) == null || chance(l) == null ? Infinity : chance(best) - chance(l);
+    if (gap <= 0.1) add(l, 'alt', 0.65 - 0.35 * Math.max(0, gap) / 0.1);
+  }
+  for (const t of threats || []) {
+    let shape = null; try { shape = moveShape(t, n, null); } catch {}
+    if (shape) out.push({ shape, role: 'threat', r: g.board[shape.kind === 'place' ? shape.sq : shape.to].length ? THREAT_ON : THREAT_R });
+  }
+  return out;
+}
+// Where the squares are in the board's host (#board, as wide as 1): { top, ratio: the host's width over its height }. null:
+// a look whose place isn't known (3D, the tray at the side, outside labels), where nothing is drawn over the frame.
+// (PTN Ninja's layout, ninja-look.js frameBox: a 2.25 em row of flat counts over the squares, 1 em = 4.375% of the width.)
+export function boardPlace(look = {}, size = 6) {
+  const on = (k, d) => (k in look ? look[k] === true : d);
+  if (on('board3D', false) || !on('verticalLayout', true) || on('moveNumber', false) || (on('axisLabels', true) && !on('axisLabelsSmall', true))) return null;
+  const top = on('turnIndicator', true) ? 2.25 * 0.04375 : 0;
+  return { top, ratio: 1 / (top + 1 + 1 / size) };
+}
+// Your lines as a tree, by the ply they leave the solution at: Map(at -> [{ ptn, path: the moves from there to it, kids }]),
+// shared beginnings merged, in the order they were first played.
+export function triesTree(tries) {
+  const out = new Map();
+  for (const t of tries || []) {
+    let kids = out.get(t.at);
+    if (!kids) out.set(t.at, kids = []);
+    t.moves.forEach((ptn, i) => {
+      let k = kids.find((x) => x.ptn === ptn);
+      if (!k) kids.push(k = { ptn, path: t.moves.slice(0, i + 1), kids: [] });
+      kids = k.kids;
+    });
+  }
+  return out;
 }

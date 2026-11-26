@@ -236,16 +236,22 @@ await test('app.js: one place orients (loadById), one boundary maps back, and th
   assert.match(src, /const enginePos = \(plies\) => \(\{ size: S\.p\.size, komi: S\.p\.komi \|\| 0, tps: S\.hist\.length \? null : S\.p0\.tps, plies: plies\.map\(S\.x\.back\) \}\);/);
   // the analysis after a puzzle (runEngine and friends; run under every symmetry in the test after this one): every
   // position it sends (/api/analyze, Tiltak) is s.x.tps of the page's, every answer is turned before it is read
-  assert.match(fn('runServer'), /serverAnalyze\(s\.x\.tps\(g\.toTPS\(\), komi\), komi, ANALYSIS \? 3 : 1, ctl\)\.then\(\(r\) => \{\s*if \(!live\(\)\) return;\s*r = s\.x\.analysis\(r\);/);
-  assert.match(fn('runServer'), /serverAnalyze\(s\.x\.tps\(c\.toTPS\(\), komi\), komi, 1, ctl\)\.then\(\(cr\) => \{\s*[^\n]*\n\s*cr = s\.x\.answer\(cr\);/);
+  assert.match(fn('runServer'), /serverAnalyze\(s\.x\.tps\(g\.toTPS\(\), komi\), komi, 1, ctl\)\.then\(\(r\) => \{\s*if \(!live\(\)\) return;\s*r = s\.x\.analysis\(r\);/);
   assert.match(fn('runTiltak'), /onInfo: \(r\) => \{\s*if \(!live\(\)\) return;\s*r = s\.x\.answer\(r\);/);
-  assert.match(fn('runTiltak'), /\.then\(async \(r\) => \{\s*if \(!live\(\)\) return;\s*r = s\.x\.answer\(r\);/);
-  assert.match(fn('runTiltak'), /cl = fromChild\(s\.x\.answer\(cr\), m, mover\);/);
+  assert.match(fn('runTiltak'), /\.then\(\(r\) => \{\s*if \(!live\(\)\) return;\s*r = s\.x\.answer\(r\);/);
+  // (the analysis view's, analysis-view.js, the same: every position through x.tps, every answer through x; run below)
+  const view = code(fs.readFileSync(path.join(ROOT, 'public/analysis-view.js'), 'utf8'));
+  assert.match(view, /post\(P\.key, x\.tps\(P\.g\.toTPS\(\), P\.komi\), P\.komi, 3\)/);
+  assert.match(view, /P\.s\.x\.tps\(ask\.c\.toTPS\(\), P\.komi\), P\.komi, 1\)/);
+  assert.match(view, /tps = \(g\) => x\.tps\(g\.toTPS\(\), P\.komi\)/);
+  for (const m of view.matchAll(/tiltak\.analyze\(\{ tps: ([^,]+)/g)) assert.match(m[1], /^tps\(/);
+  assert.match(view, /engine\.lines\(\{ \.\.\.d\.enginePos\(P\.plies\), pinned: P\.pins\.map\(\(p\) => P\.s\.x\.back\(p\.move\)\) \}\)\.then\(\(r\) => \{ if \(r\) \{ e\.sol = P\.s\.x\.facts\(r\);/);
+  assert.match(view, /d\.fromEngine\(P\.s, await engine\.analyze\(\{ \.\.\.d\.enginePos\(/);
+  assert.ok(!/\bfetch\(/.test(view), 'the view asks the server only through serverAnalyze');
   for (const name of ['runEngine', 'runServer', 'runTiltak', 'runSolver']) {
     const f = fn(name);
     for (const m of f.matchAll(/(?:serverAnalyze\(|tiltak\.analyze\(\{ tps: )([^,]+)/g)) assert.match(m[1], /^s\.x\.tps\(/, `${name}: ${m[0]}`);
   }
-  assert.match(fn('runEngine'), /engine\.lines\(\{ \.\.\.enginePos\(plies\), pinned: S\.pins\.map\(\(p\) => s\.x\.back\(p\.move\)\) \}\)\.then\(\(r\) => \{ if \(r && live\(\)\) \{ S\.sol = s\.x\.facts\(r\);/);
   assert.match(fn('runSolver'), /fromEngine\(s, await engine\.analyze/);
   assert.ok(!/fetch\(/.test(fn('runEngine') + fn('runServer') + fn('runTiltak')), 'the analysis asks the server only through serverAnalyze');
   assert.match(fn('userMove'), /engine\.refute\(\{ \.\.\.enginePos\(plies\), attacker: S\.solver, remaining \}\)\.then\(\(r\) => \{\n\s*r = fromEngine\(s, r\);/);
@@ -253,15 +259,16 @@ await test('app.js: one place orients (loadById), one boundary maps back, and th
   assert.match(fn('start'), /s\.ob = o\.open\(p, s\.theme\)/);
   // every engine call that takes a position takes enginePos (none builds one from S.p.tps)
   for (const m of src.matchAll(/engine\.(checkStill|refute|analyze|proofLength|lines)\(\{ \.\.\.(\w+)/g)) assert.equal(m[2], 'enginePos', m[0]);
-  assert.equal([...src.matchAll(/engine\.(checkStill|refute|analyze|proofLength|lines)\(/g)].length, 5, 'every engine call is in that list');
+  assert.equal([...src.matchAll(/engine\.(checkStill|refute|analyze|proofLength|lines)\(/g)].length, 4, 'every engine call is in that list');
   // nothing else posts moves: /api/result only from report, from held records (no moves in them) and from the results queue (report's bodies as stored), /api/move only via the outbox
   assert.equal(src.split("'/api/move'").length, 2);
   assert.equal(src.split("withBuild('/api/result'").length, 5);
 });
 
 // ---------- the analysis after a puzzle, run for real ----------
-// app.js's own runEngine, serverAnalyze, runServer, runTiltak, runSolver, setLines, paintShapes and playPV (with
-// treePlies, gameAt, the lines and enginePos), taken from its source and run against fakes: /api/analyze answers three
+// app.js's own runEngine, serverAnalyze, runServer, runTiltak, runSolver, setLines and playPV (with
+// treePlies, gameAt, the lines and enginePos), taken from its source, and for the analysis view analysis-view.js's
+// createAnalysis itself (no page: only its asking half; no prefetch), run against fakes: /api/analyze answers three
 // lines (one when asked about a child), the tactics worker is analysis.js solverLines itself, Tiltak and the solver
 // answer from the position they are given. Each fake answers from what it is sent, so under a symmetry the page gets
 // the s = 0 answers exactly when it sends the s = 0 requests.
@@ -269,14 +276,19 @@ const A = await import('../public/analysis.js');
 const { moveSquares } = await import('../public/lines.js');
 const { pliesLeftOf } = await import('../public/playon.js');
 const { syntaksBoard } = await import('../shared/judge.js');
-const ANA = ['gameAt', 'treePlies', 'runEngine', 'serverAnalyze', 'runServer', 'runTiltak', 'runSolver', 'setLines', 'paintShapes', 'playPV'];
+const ANA = ['gameAt', 'treePlies', 'runEngine', 'serverAnalyze', 'runServer', 'runTiltak', 'runSolver', 'setLines', 'playPV'];
+const { createAnalysis } = await import('../public/analysis-view.js');
+const { legalPrefix } = await import('../public/playon.js');
 const oneLine = (start) => { const l = app.split('\n').find((x) => x.startsWith(start)); assert.ok(l, start); return l; };
-const anaSrc = [oneLine('const officialLine = '), oneLine('const shownLine = '), oneLine('const enginePos = '), oneLine('const fromEngine = '),
+const anaSrc = [oneLine('const whiteChance = ') + '\n' + app.split('\n')[app.split('\n').findIndex((x) => x.startsWith('const whiteChance = ')) + 1], oneLine('const colorName = '), oneLine('const officialLine = '), oneLine('const shownLine = '), oneLine('const enginePos = '), oneLine('const fromEngine = '),
   ...ANA.map(fn)].join('\n');
 const DEPS = ['board', 'engine', 'tiltak', 'API', 'fetch', 'setTimeout', 'clearTimeout', 'renderAll', 'renderEngine', 'Game', 'pinnedAt', 'fromSyntaks', 'fromTiltak',
   'fromChild', 'quickLine', 'mergeLines', 'pickCandidates', 'moveSquares', 'syntaksBoard', 'ANALYSIS', 'finePointer',
-  'pliesLeftOf', 'showLine', 'afterExplore'];
-const makeAna = new Function(...DEPS, `let S = null, anaCtl = null; const canonG = new Map();\n${anaSrc}\nreturn { setS: (v) => { S = v; }, S: () => S, ${ANA.join(', ')} };`);
+  'pliesLeftOf', 'showLine', 'afterExplore', 'createAnalysis', 'legalPrefix'];
+const makeAna = new Function(...DEPS, `let S = null, anaCtl = null, ana = null; const canonG = new Map();\n${anaSrc}
+  if (ANALYSIS) ana = createAnalysis({ S: () => S, board, engine, tiltak, serverAnalyze, SRC: {}, finePointer, pend: () => null, shownLine, officialLine, gameAt, enginePos, fromEngine, treePlies, whiteChance,
+    colorName, esc: String, showLine, afterExplore, later: (f) => setTimeout(f, 0), drop: () => {}, now: () => 0, prefetch: false });
+  return { ana, setS: (v) => { S = v; }, S: () => S, ${ANA.join(', ')} };`);
 const tick = () => new Promise((r) => setTimeout(r, 0));
 async function analysisVisit(p0, s, { server = true, tiltakOk = true, miss = true, analysis = true } = {}) {
   const p = orientPage(p0, s), n = p.size, komi = p.komi || 0, x = toServer(p.sym, n);
@@ -307,7 +319,7 @@ async function analysisVisit(p0, s, { server = true, tiltakOk = true, miss = tru
   };
   const shown = { branch: null };
   const F = makeAna({ shapes: (l) => { rec.shapes = l; } }, engineFake, tiltakFake, '', fetchFake, (f, ms) => (ms >= 1000 ? 0 : setTimeout(f, 0)), () => {}, () => {}, () => {},
-    Game, A.pinnedAt, A.fromSyntaks, A.fromTiltak, A.fromChild, A.quickLine, A.mergeLines, A.pickCandidates, moveSquares, syntaksBoard, analysis, { matches: true }, pliesLeftOf, async (line, idx) => { shown.line = line; shown.idx = idx; }, () => {});
+    Game, A.pinnedAt, A.fromSyntaks, A.fromTiltak, A.fromChild, A.quickLine, A.mergeLines, A.pickCandidates, moveSquares, syntaksBoard, analysis, { matches: true }, pliesLeftOf, async (line, idx) => { shown.line = line; shown.idx = idx; }, () => {}, createAnalysis, legalPrefix);
   // the puzzle solved: its first move and the reply, entered as the player saw them; a miss before that, at the start
   const g0 = Game.fromTPS(p0.tps, komi), k1 = Object.keys(p0.tree)[0], r1 = p0.tree[k1].r;
   const wrong = legal(g0).filter((m) => !(m in p0.tree) && !(p0.alts || []).includes(m)).at(-3);
@@ -316,12 +328,13 @@ async function analysisVisit(p0, s, { server = true, tiltakOk = true, miss = tru
     moves: [k1, r1].filter(Boolean).map((m) => ({ ptn: fwd(m) })), misses: miss ? [{ at: 0, ptn: fwd(wrong) }] : [], lines: [], sel: 0 };
   F.setS(S);
   await F.runEngine();
-  for (let i = 0; i < 8; i++) await tick();
+  for (let i = 0; i < (analysis ? 24 : 8); i++) await tick();
   // play the second line's moves (as the panel's move buttons do) on a copy of the state
-  const lines = S.lines.map((l) => ({ ...l })), pins = (S.pins || []).map((l) => ({ ...l }));
-  const shapes = rec.shapes;
+  const lines = S.lines.map((l) => ({ ...l })), pins = (S.pins || []).map((l) => ({ ...l })), [sol, eng, urls, worker, tilts, solved] = [S.sol, S.eng, [...rec.urls], [...rec.worker], [...rec.tiltak], [...rec.solver]];
+  // what the view draws over the board, from the position shown
+  const shapes = analysis ? A.arrowsFor(S.lines, A.roadThreats(S.sol?.threats, S.posG), S.sel, S.posG).map((a) => ({ role: a.role, color: a.color, strength: a.strength, r: a.r, kind: a.shape.kind, type: a.shape.type, sqs: [a.shape.sq ?? a.shape.from, ...(a.shape.drops || []).map((y) => y.sq)].map((q) => S.posG.sqName(q)) })) : rec.shapes;
   if (S.lines[1]) { await F.playPV(1, 1); rec.branch = S.branch && { ...S.branch, moves: [...S.branch.moves] }; }
-  return { ...rec, shapes, lines, pins, sol: S.sol, eng: S.eng, x, wrong: fwd(wrong), puzzle: fwd(k1) };
+  return { ...rec, urls, worker, tiltak: tilts, solver: solved, shapes, lines, pins, sol, eng, x, wrong: fwd(wrong), puzzle: fwd(k1) };
 }
 // The s = 0 answer turned by s: a line's moves, an arrow's squares.
 const turnLine = (s, n) => (l) => ({ ...l, move: SYM.move(s, n, l.move), pv: l.pv.map((m) => SYM.move(s, n, m)) });
