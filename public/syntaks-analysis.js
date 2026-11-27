@@ -11,7 +11,13 @@
 import { canonPTN } from './shared/ptn.js';
 import * as play from './syntaks.js';
 
-const workerURL = new URL('./syntaks/analysis-worker.js' + (import.meta.url.match(/\?v=[\w.]+/)?.[0] || ''), import.meta.url);
+// The worker's two files, kept with the engine: a worker ended in a long search is replaced without the network.
+const v = import.meta.url.match(/\?v=[\w.]+/)?.[0] || '', FILES = ['worker.js', 'analysis-worker.js'].map((f) => new URL('./syntaks/' + f + v, import.meta.url));
+let workerURL = null;
+async function script(signal) {
+  const texts = await Promise.all(FILES.map(async (u) => { const r = await fetch(u, { signal }); if (!r.ok) throw new Error(u.pathname + ': HTTP ' + r.status); return r.text(); }));
+  workerURL ||= URL.createObjectURL(new Blob([texts.join('\n;')], { type: 'text/javascript' }));
+}
 // HANG: a search this long past its limit is stuck. DEAF: so is a worker that doesn't answer. SLOW: nodes/ms, twice running (a phone so slow ends several plies below the server), or once under VERY. FAILS: before
 // the page gives up. LONG: when a search's long part begins, and CALM: not so soon after a worker was ended in one (its
 // memory takes a moment to go). STALL: a download without a byte. WAIT: for play-on's own. RETRY, TRIES: after a failed one.
@@ -35,7 +41,7 @@ export function shape({ infos, depth, nodes, ms }, tps, lines) {
 // Its bytes are watched: none for STALL and it is given up. (A stuck request would also hold up play-on's own for the same
 // file: the browser's cache makes the second wait for the first.) What came stays in the browser's cache where it can resume.
 export async function download(signal, moving) {
-  const res = await fetch(play.wasmURL, { signal });
+  const [res] = await Promise.all([fetch(play.wasmURL, { signal }), workerURL || script(signal)]);
   if (!res.ok) throw new Error('syntaks.wasm: HTTP ' + res.status);
   moving();
   const body = res.body?.pipeThrough && typeof TransformStream === 'function' ? res.body.pipeThrough(new TransformStream({ transform(x, c) { moving(); c.enqueue(x); } })) : res.body;

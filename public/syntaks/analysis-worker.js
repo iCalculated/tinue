@@ -12,7 +12,7 @@
 // it begins with short ones that keep the hash; between two of them a newer go or a stop is heard, and the old one is
 // silent. From long ms on, one search of all the time left (short ones begin again at depth 1 and get no deeper): that one
 // the page ends with the worker. Its own bounds end it through the engine's clock.
-importScripts('./worker.js' + self.location.search);
+if (typeof wasi === 'undefined') importScripts('./worker.js' + self.location.search); // (the page starts the two as one script)
 
 const CHUNKS = [50, 80, 110, 150], FIRST_DEPTH = 5, FIRST_MS = 100, EVERY = 100, DEEP = 24, MATE_MS = 1200, IDLE = 700;
 let job = null, running = false, booted = null, multipv = 1, heard = 0, onLine = null, skew = 0;

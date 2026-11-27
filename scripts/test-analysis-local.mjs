@@ -419,6 +419,7 @@ await test('play-on\'s engine is its own: nothing of the analysis in its files, 
   const pub = (f) => fs.readFileSync(new URL('../public/' + f, import.meta.url), 'utf8');
   for (const f of ['syntaks.js', 'syntaks/worker.js', 'defend.js', 'app.js']) assert.ok(!/analysis-worker|syntaks-analysis|MultiPV/.test(pub(f)), f);
   assert.match(pub('syntaks-analysis.js'), /new Worker\(workerURL\)/);
+  assert.match(pub('syntaks-analysis.js'), /Promise\.all\(\[fetch\(play\.wasmURL, \{ signal \}\), workerURL \|\| script\(signal\)\]\)/, 'the worker\'s script comes with the engine: one replaced needs no network');
   assert.ok(!/play\.(search|load)\b/.test(pub('syntaks-analysis.js')));
 });
 console.log(`test-analysis-local: ${n} ok`);
