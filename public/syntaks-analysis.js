@@ -12,7 +12,7 @@ import { canonPTN } from './shared/ptn.js';
 import * as play from './syntaks.js';
 
 // The worker's two files, kept with the engine: a worker ended in a long search is replaced without the network.
-const v = import.meta.url.match(/\?v=[\w.]+/)?.[0] || '', FILES = ['worker.js', 'analysis-worker.js'].map((f) => new URL('./syntaks/' + f + v, import.meta.url));
+const v = import.meta.url.match(/\?v=[\w.]+/)?.[0] || '', FILES = [new URL('./syntaks/worker.js' + v, import.meta.url), new URL('./syntaks/analysis-worker.js' + v, import.meta.url)];
 let workerURL = null;
 async function script(signal) {
   const texts = await Promise.all(FILES.map(async (u) => { const r = await fetch(u, { signal }); if (!r.ok) throw new Error(u.pathname + ': HTTP ' + r.status); return r.text(); }));
