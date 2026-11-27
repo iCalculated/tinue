@@ -281,10 +281,12 @@ export class NinjaBoard {
     }, NinjaBoard.MS.heart);
   }
   // GET_THEME, which PTN Ninja answers at once whatever it is showing: true if it did within MS.dead.
+  // (asked again before the answer: the same question, so the first one's wait can't run out unanswered)
   _ping() {
-    return new Promise((r) => {
-      const t = setTimeout(() => { this._pong = null; r(false); }, NinjaBoard.MS.dead);
-      this._pong = () => { clearTimeout(t); this._pong = null; r(true); };
+    return this._pinging ||= new Promise((r) => {
+      const done = (ok) => { this._pong = this._pinging = null; r(ok); };
+      const t = setTimeout(() => done(false), NinjaBoard.MS.dead);
+      this._pong = () => { clearTimeout(t); done(true); };
       // (a frame taken out of the page: no answer, so down after MS.dead like a hung one)
       try { this.iframe.contentWindow?.postMessage({ action: 'GET_THEME' }, ORIGIN); } catch {}
     });
@@ -604,6 +606,14 @@ export class NinjaBoard {
   }
   // Rush's board box: the shape of PTN Ninja's board as frameBox cuts it on the puzzle page (a 3D look: the whole frame).
   _size(size) { const g = frameGeom(this.look || {}, size); this.el.style.aspectRatio = String(g ? g.ratio : 1 / 1.3); }
+  // The lender's look changed while the frame is lent (the Settings page's example): the frame and its box take it now.
+  relook() {
+    if (this.dead || !this.borrowed) return;
+    this.look = this.lender.look;
+    this._size(this.games[0].size);
+    this._greet();
+    this._place(true);
+  }
   // Over Rush's board box (this.el), in the document's own coordinates (index.html's #board and its wrap are made static
   // while lent, style.css .lend, so the frame is placed against the page and scrolls with it): PTN Ninja's board, as
   // frameBox cuts it on the puzzle page, as large as fits in the box and centred there; the frame clipped to that box,

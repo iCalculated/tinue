@@ -53,7 +53,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 // A puzzle's address is a real path, <app>/puzzle/<id>, so pasting it into Discord unfurls: the static build writes
 // a small page there with the puzzle's embed tags that forwards to #/puzzle/<id>, and the app then shows the path
-// again. Other pages stay hash routes. APP is the app's directory (/tinue/ on shydrie.xyz, / on a dev server).
+// again. Other pages stay hash routes. APP is the app's directory (/ on tinue.me and a dev server, /beta/ for the beta).
 const APP = location.pathname.replace(/(puzzle\/[^/]+|glossary|me|leaderboard)\/?$/, '').replace(/[^/]*$/, '');
 // The query string (an old ?board= link's too, which nothing reads any more) rides along on every address the app shows or shares.
 // A build without those pages (the beta: build-static.sh STUBS=none) keeps puzzles on the hash route, so a reload works.
@@ -299,7 +299,7 @@ async function switchTo(p) {
   if (now.token && now.token !== p.token) store.set('parked', now); else store.del('parked');
   window.tinueInstall(p); location.reload();
 }
-const bringLine = () => window.TINUE_OLD && !me?.name && !store.get('out', []).includes(store.get('brought', null)?.o) ? '<p class="hint">Played on shydrie.xyz? <button type="button" class="link" data-bring>Bring your account</button></p>' : '';
+const bringLine = () => window.TINUE_OLD && !me?.name && !store.get('out', []).includes(store.get('brought', null)?.o) ? '<p class="hint">Played before the move to tinue.me? <button type="button" class="link" data-bring>Bring your account</button></p>' : '';
 const parkedLine = (cls = '', role = '') => { const p = parked(); return p ? `<button type="button" class="link ${cls}"${role} data-unpark>Switch to ${esc(p.name || 'your other guest')}</button>` : ''; };
 document.addEventListener('click', (e) => {
   if (e.target.closest?.('[data-bring]')) window.tinueBring?.();
@@ -316,7 +316,7 @@ async function askTwo() {
   const label = (u) => u?.name || (u ? `a guest rated ${Math.round(u.rating)}` : 'a guest');
   const bar = Object.assign(document.createElement('div'), { id: 'two-bar', className: 'build-bar' });
   bar.setAttribute('role', 'status'); bar.style.flexWrap = 'wrap';
-  const msg = Object.assign(document.createElement('span'), { className: 'msg', textContent: `You have two players: ${label(me)} here, ${label(r.user)} from shydrie.xyz.` });
+  const msg = Object.assign(document.createElement('span'), { className: 'msg', textContent: `You have two players: ${label(me)} on tinue.me, ${label(r.user)} from before the move.` });
   const b = (text, fn) => Object.assign(document.createElement('button'), { type: 'button', textContent: text, onclick: fn });
   bar.append(msg, b(`Use ${label(r.user)}`, () => { done(); switchTo({ ...p, me: r.user.name ? { name: r.user.name } : null }); }),
     b(`Keep ${label(me)}`, () => { done(); store.set('parked', { token: p.token, gid: p.gid ?? null, name: r.user.name ?? null }); bar.remove(); renderUser(); fitDock(); }));
@@ -2330,7 +2330,7 @@ function setSetting(key, value, from = 'here') {
   } else if (key === 'sound') {
     sound.setEnabled(soundOn(prefs)); sound.setVoice(soundOf(prefs));
     if (from === 'here' && soundOn(prefs)) { sound.unlock(); setTimeout(() => sound.play('flatBoard'), 60); } // a preview in the chosen voice (the change is a gesture)
-  } else if (key === 'ninja') board.setLook(prefs.ninja || '');
+  } else if (key === 'ninja') { board.setLook(prefs.ninja || ''); example?.relook(); }
   showSettings();
   if (from === 'here') pushSettings();
   return true;
@@ -2420,6 +2420,7 @@ function settingsPage() {
     const sel = (k, label, desc, extra = '') => `<div class="set-item"><label for="st-${k}">${label}</label><select id="st-${k}"${desc ? ` aria-describedby="st-${k}-d"` : ''}></select>
       ${desc ? `<p class="set-desc" id="st-${k}-d">${desc}</p>` : ''}${extra}</div>`;
     el.innerHTML = `<h1>Settings</h1><p class="set-status" id="st-status" role="status"></p>
+      <div class="panel set-ex" id="st-example"></div>
       <div class="panel set-list">
         <p class="set-desc set-note hidden" id="st-note"></p>
         <div class="set-item"><label for="st-ninja-theme">Board theme</label><select id="st-ninja-theme">
@@ -2451,7 +2452,18 @@ function settingsPage() {
     renderLookField(true);
   }
   showSettings();
+  showExample();
 }
+// The example board (example-board.js), loaded on the first visit. It borrows PTN Ninja's frame, so it goes with the page.
+let example = null, exampleOn = false;
+async function showExample() {
+  exampleOn = true;
+  try {
+    if (!example) { const m = await import('./example-board.js'); example ||= new m.ExampleBoard($('#st-example'), board); }
+    if (exampleOn) example.enter();
+  } catch (e) { console.warn(e); $('#st-example')?.remove(); }
+}
+function leaveExample() { exampleOn = false; example?.leave(); }
 // The look field. fresh: show what is in use (else a message about the last paste stays).
 function renderLookField(fresh = false) {
   const inp = $('#st-ninja');
@@ -2700,6 +2712,7 @@ async function route() {
   // A Rush row's one-shot note for this navigation only (rush.js lookFrom): read and cleared on every route.
   let look = null; try { look = JSON.parse(sessionStorage.getItem('tinue.lookFrom')); sessionStorage.removeItem('tinue.lookFrom'); } catch {}
   if (page !== 'rush') rushPage?.leave(); // a run in progress ends unposted (rush.js)
+  if (page !== 'settings') leaveExample(); // (before Rush, which borrows the same frame)
   if (page !== 'sounds') labPage?.leave(); // the lab's previews stop and its own audio context closes
   if (page === 'me' || page === 'leaderboard' || page === 'rush' || page === 'settings') showHashURL('#/' + (location.hash || '#/' + pathRoute).split('/').slice(1).join('/'));
   if (page === 'glossary') showHashURL('#/'); // (the Glossary page, until 2026-11-24: its old links land on the puzzle)

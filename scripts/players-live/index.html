@@ -53,7 +53,7 @@
   .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px 24px; }
   .stat { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto 1fr; column-gap: 8px; }
   .stat .lbl { grid-column: 1 / -1; }
-  /* percentile feedback: today's line over a cloud of earlier days */
+  /* percentile feedback: today's line over histograms of the earlier days, one every few hours */
   .stat .pr { min-height: 37px; text-align: right; white-space: nowrap; line-height: 1.2; }
   .stat .pr strong { display: block; font-size: 20px; font-weight: 600; letter-spacing: -.01em; color: var(--fg); }
   .stat .pr span { display: block; font-size: 11px; }
@@ -61,7 +61,8 @@
   .pf svg { display: block; width: 100%; touch-action: pan-y; }
   .pf svg text { font-size: 10px; }
   .pf .tip { padding: 2px 6px; font-size: 11px; line-height: 1.35; white-space: nowrap; }
-  .pf .past { fill: var(--muted); fill-opacity: .22; } /* each dot, so a crowd is darker */
+  .pf .bar { fill: var(--faint); fill-opacity: .55; } .pf .bar.me { fill: var(--accent); } .pf .bar.over { fill: none; stroke: var(--faint); } .pf .bar.over.me { stroke: var(--accent); }
+  .pf .spine { stroke: var(--thread); }
   .pf .ln { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .pf .end { fill: var(--accent); stroke: var(--panel); stroke-width: 1.5; }
   .pf .cross { stroke: var(--faint); } .pf svg * { pointer-events: none; } /* the svg itself takes the pointer, so a redraw under it keeps the hover */
@@ -483,10 +484,11 @@ const PF = (() => {
   }
   // rows (oldest first) -> today, and every whole local day before it. The day of the first row is left out: the data
   // starts part-way through it. A day nobody played is a day too. A row with no usable time is on no day.
-  function days(rows, now) {
+  // Days before since are not compared with, but their rows still count for who is new.
+  function days(rows, now, since = 0) {
     const t0 = dayStart(now), today = newDay(t0), past = [], at = new Map(), seen = new Set();
     const first = rows.find((r) => r.t >= EARLIEST);
-    if (first) for (let d = dayStart(first.t, 1); d < t0; d = dayStart(d, 1)) { const day = newDay(d); past.push(day); at.set(d, day); }
+    if (first) for (let d = dayStart(Math.max(first.t, since - 1), 1); d < t0; d = dayStart(d, 1)) { const day = newDay(d); past.push(day); at.set(d, day); }
     let cur = null; // the day of the last row, so a run of rows on one day costs one Date
     for (const r of rows) {
       const fresh = !seen.has(r.player);
@@ -513,13 +515,10 @@ const PF = (() => {
     return (100 * below) / vals.length;
   }
   const whole = (pr) => (pr <= 0 ? 0 : pr >= 100 ? 100 : Math.max(1, Math.min(99, Math.round(pr)))); // 0 and 100 only when exact
-  // Top of a count's axis: room for all of today and of the past, unless the past's busiest day is over twice its 9th in 10:
-  // then half as much again as that one, so a freak day does not flatten the rest.
+  // Top of a count's axis: all of today, and nine past days in ten by their end. The rest are counted above it.
   function top(m, k) {
-    const last = (l) => (l.v.length ? l.v[l.v.length - 1] : 0);
-    const ends = m.past.map((d) => last(d[k])).filter((v) => v > 0).sort((a, b) => a - b), n = ends.length;
-    const busy = ends[Math.floor(0.9 * (n - 1))], max = ends[n - 1];
-    return Math.max(2, last(m.today[k]), n ? (max > 2 * busy ? 1.5 * busy : max) : 0);
+    const last = (l) => (l.v.length ? l.v[l.v.length - 1] : l.before || 0), ends = m.past.map((d) => last(d[k])).sort((a, b) => a - b);
+    return Math.max(2, last(m.today[k]), ends.length ? quantile(ends, 0.9) : 0);
   }
   function median(vals) {
     if (!vals.length) return null;
@@ -532,25 +531,26 @@ const PF = (() => {
     const few = vals.length < MIN_DAYS ? 'days' : k === 'solved' && valueAt(m.today.attempts, c) < MIN_TRIES ? 'tries' : '';
     return { value, days: vals.length, median: median(vals), few, pr: few ? null : rank(vals, value) };
   }
-  const hash = (a, b) => { // 0..1, the same every time for the same day and place
-    let x = (Math.imul(Math.floor(a / 6e4) | 0, 0x9e3779b1) ^ Math.imul(b + 1, 0x85ebca6b)) >>> 0;
-    x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d); x = Math.imul(x ^ (x >>> 12), 0x297a2d39);
-    return ((x ^ (x >>> 15)) >>> 0) / 2 ** 32;
-  };
-  // About max dots off the earlier days' lines: each day gives the same number, one in each equal slice of the clock at
-  // a place set by its date, so nothing moves between polls.
-  function cloud(past, k, max = 360) {
-    const per = Math.max(1, Math.min(24, Math.floor(max / (past.length || 1)))), every = Math.ceil(past.length / max), out = [];
-    past.forEach((d, j) => {
-      if (j % every) return;
-      for (let i = 0; i < per; i++) {
-        const c = ((i + hash(d.t0, i)) / per) * DAY, v = valueAt(d[k], c);
-        if (v != null) out.push({ c, v });
-      }
-    });
-    return out;
+  function quantile(sorted, p) { // p 0..1, between the two nearest values
+    const at = p * (sorted.length - 1), lo = Math.floor(at), hi = Math.ceil(at);
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (at - lo);
   }
-  return { DAY, KEYS, MIN_DAYS, MIN_TRIES, dayStart, clockOf, days, valueAt, rank, whole, top, median, at, hash, cloud };
+  // The width of a bin: the finest whole share of the axis's step that makes at most 15 bins (whole numbers for a count).
+  function binWidth(k, hi, step) {
+    if (k === 'solved') return 0.1;
+    const n = [10, 5, 4, 2].find((q) => Number.isInteger(step / q) && hi / (step / q) <= 15 + 1e-9);
+    return n ? step / n : step;
+  }
+  const bin = (k, v, hi, w) => (k === 'solved' && v >= 1 ? 9 : v >= hi ? Math.round(hi / w) : Math.floor(v / w + 1e-9)); // the one past the last holds hi and up
+  // The earlier days at clock c, counted by bin, with the bin today stands in; null when too few days have a value.
+  function hist(m, k, c, hi, w) {
+    const vals = pastAt(m.past, k, c);
+    if (vals.length < MIN_DAYS) return null;
+    const n = Array(Math.round(hi / w) + 1).fill(0), v = c <= m.clock ? valueAt(m.today[k], c) : null;
+    for (const x of vals) n[bin(k, x, hi, w)]++;
+    return { n, me: v == null ? -1 : bin(k, v, hi, w) };
+  }
+  return { DAY, KEYS, MIN_DAYS, MIN_TRIES, dayStart, clockOf, days, valueAt, rank, whole, top, median, at, quantile, binWidth, hist };
 })();
 /* pf:end */
 
@@ -587,8 +587,9 @@ document.addEventListener('pointerdown', (ev) => { for (const f of figs.values()
 
 const pfFmt = (k, v) => (v == null ? '–' : k === 'solved' ? pct(v) : String(+v.toFixed(1)));
 const pfClock = (c) => new Date(2001, 0, 1, 0, 0, Math.floor(Math.min(c, PF.DAY - 1) / 1000)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const PF_SINCE = +new Date(2026, 10, 15); // the days compared with: before Nov 15 there were too few attempts (Sasha, Nov 26)
 function renderPf(now) {
-  const m = PF.days(state.rows, now);
+  const m = PF.days(state.rows, now, PF_SINCE);
   for (const f of figs.values()) drawPf(f, m);
 }
 function drawPf(f, m) {
@@ -596,21 +597,31 @@ function drawPf(f, m) {
   const of = pl(q.days, 'day');
   f.pr.replaceChildren(...(q.pr == null ? [] : [h('strong', { text: `PR ${PF.whole(q.pr)}` })]),
     ...(q.days ? [h('span', { class: 'muted', text: q.few === 'days' ? pl(q.days, 'past day') : q.few ? `under ${PF.MIN_TRIES} attempts` : `vs ${of}` })] : []));
-  f.pr.title = q.few === 'days' ? `A percentile needs ${PF.MIN_DAYS} past days` : q.few ? `A percentile needs ${PF.MIN_TRIES} attempts today` : `Beats ${PF.whole(q.pr)}% of ${of} at this time of day (a tie counts half)`;
-  const share = k === 'solved', fmt = (v) => (share ? pct(v) : String(v)), dots = PF.cloud(m.past, k);
-  const yt = share ? { hi: 1, ticks: [0, 0.5, 1] } : nice(0, PF.top(m, k), 3);
+  f.pr.title = q.few === 'days' ? `A percentile needs ${PF.MIN_DAYS} past days` : q.few ? `A percentile needs ${PF.MIN_TRIES} attempts today` : `Beats ${PF.whole(q.pr)}% of the ${of} since Nov 15 at this time of day (a tie counts half)`;
+  const share = k === 'solved', fmt = (v) => (share ? pct(v) : String(v));
+  let yt = share ? { hi: 1, ticks: [0, 0.5, 1] } : nice(0, PF.top(m, k), 3);
+  if (!share && yt.ticks[1] % 1) yt = { hi: 8, ticks: [0, 4, 8] }; // a step of 2.5 (to 7.5) has no whole bins
   const ticks = yt.ticks.filter((v) => share || Number.isInteger(v));
-  const W = Math.max(120, f.box.clientWidth), H = W < 220 ? 92 : 112;
-  const mg = { t: 6, r: 5, b: 16, l: Math.max(26, Math.ceil(7 * Math.max(...ticks.map((v) => fmt(v).length))) + 8) };
+  const W = Math.max(120, f.box.clientWidth), H = W < 220 ? 104 : 128, every = (W < 220 ? 6 : 3) * HOUR;
+  const bw = PF.binWidth(k, yt.hi, yt.ticks[1] - yt.ticks[0]), cols = [];
+  for (let c = every; c <= PF.DAY; c += every) { const b = PF.hist(m, k, c, yt.hi, bw); if (b) cols.push({ c, ...b }); }
+  const over = cols.some((b) => b.n[b.n.length - 1]), tick = (v) => fmt(v) + (over && v === yt.hi ? '+' : '');
+  const mg = { t: over ? 12 : 6, r: 5, b: 16, l: Math.max(26, Math.ceil(7 * Math.max(...ticks.map((v) => tick(v).length))) + 8) };
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H);
-  const x = lin(0, PF.DAY, mg.l, W - mg.r), y = lin(0, yt.hi, H - mg.b, mg.t);
+  const x = lin(0, PF.DAY + every, mg.l, W - mg.r), y = lin(0, yt.hi, H - mg.b, mg.t);
   svg.replaceChildren();
-  yGrid(svg, y, ticks, mg.l, W - mg.r, fmt);
+  yGrid(svg, y, ticks, mg.l, W - mg.r, tick);
   for (const hr of W < 220 ? [6, 18] : [6, 12, 18]) svg.append(s('text', { x: x(hr * HOUR), y: H - 4, 'text-anchor': 'middle', text: new Date(2001, 0, 1, hr).toLocaleTimeString([], { hour: 'numeric' }) }));
-  const g = s('g', { class: 'past' }), rad = W < 220 ? 1.75 : 2.25;
-  for (const d of dots) { // off the top of the axis: a small arrowhead at its edge
-    const cx = x(d.c).toFixed(1);
-    g.append(d.v > yt.hi ? s('path', { d: `M${cx},${mg.t - 5}l3,5h-6z` }) : s('circle', { cx, cy: y(d.v).toFixed(1), r: rad }));
+  // A spine stands at its time; its bars run right from it, the longest the commonest height at that time.
+  const g = s('g'), room = x(every) - x(0) - 3;
+  for (const { c, n, me } of cols) {
+    const most = Math.max(...n);
+    n.forEach((v, i) => {
+      if (!v) return;
+      const last = i === n.length - 1, y1 = last ? mg.t - 8 : y((i + 1) * bw), y0 = last ? mg.t - 1 : y(i * bw), gap = y0 - y1 > 4 ? 0.75 : 0.25;
+      g.append(s('rect', { class: `bar${last ? ' over' : ''}${i === me ? ' me' : ''}`, x: x(c), y: (y1 + gap).toFixed(2), width: Math.max(2, (room * v) / most).toFixed(1), height: (y0 - y1 - 2 * gap).toFixed(2), rx: 1 }));
+    });
+    g.append(s('line', { class: 'spine', x1: x(c), x2: x(c), y1: mg.t, y2: H - mg.b }));
   }
   svg.append(g);
   if (q.value != null) {
@@ -634,7 +645,8 @@ function point(f) { // the reading under the pointer (f.pos is a clock time), or
   const today = later ? null : `today ${pfFmt(f.k, q.value)}`, pr = later || q.pr == null ? null : `PR ${PF.whole(q.pr)}`;
   const med = q.median == null ? null : `past median ${pfFmt(f.k, q.median)}`, join = (...a) => a.filter(Boolean).join(' · ');
   const says = join(show ? pfClock(c) : 'now', today, pr, pr && `vs ${pl(q.days, 'day')}`, med);
-  if (says !== f.says) { f.says = says; f.svg.setAttribute('aria-valuenow', R(c / MIN)); f.svg.setAttribute('aria-valuetext', says); }
+  f.svg.setAttribute('aria-valuenow', R(c / MIN));
+  if (says !== f.says) { f.says = says; f.svg.setAttribute('aria-valuetext', says); }
   if (!show) { f.said = ''; f.tip.replaceChildren(); return; }
   f.cross.setAttribute('x1', x(c)); f.cross.setAttribute('x2', x(c)); f.cross.setAttribute('opacity', 1);
   if (!later && q.value != null) { f.ring.setAttribute('cx', x(c)); f.ring.setAttribute('cy', y(q.value)); f.ring.setAttribute('opacity', 1); }
