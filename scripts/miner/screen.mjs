@@ -33,7 +33,7 @@ export async function altOf({ tps, prevTps, komi, plies, keys }, search, cfg) {
       if (!legal.some((m) => !not.has(m))) return { none: true };
       const r = await search(cfg.alt.hash, tps, halfk, cfg.alt.nodes, { exclude: excl });
       if (r.none) throw new Error('alt: no line with moves left');
-      if (r.mate > 0) { if (onMate(r) === false) return { p: null }; excl.push(r.best); continue; }
+      if (r.mate > 0) { if ((await onMate(r)) === false) return { p: null }; excl.push(r.best); continue; }
       return { p: view(r, true), move: r.bestCanon };
     }
     return { p: null };
@@ -42,7 +42,13 @@ export async function altOf({ tps, prevTps, komi, plies, keys }, search, cfg) {
   const a = await loop(hk, cfg.alt.extra + 1, (r) => { slower.push({ m: r.bestCanon, plies: 2 * r.mate - 1 }); return false; }); // (one slower win already rejects)
   const out = { alt: a.none ? (komi === 0 ? null : 0) : a.p, altMove: a.move ?? null, slower, altNone: !!a.none, calMates };
   if (komi !== 0 || slower.length || a.none) return out;
-  const c = await loop(4, cfg.alt.k0searches, (r) => { calMates.push(r.bestCanon); });
+  // White's win at komi 2 (Black's points) is a win at komi 0 all the same; Black's may be the komi's doing: asked again without it.
+  const c = await loop(4, cfg.alt.k0searches, async (r) => {
+    const x = g.toMove === 1 ? r : await search(cfg.alt.hash, tps, 0, cfg.alt.nodes, { searchmoves: [r.best] });
+    if (x.mate > 0) { slower.push({ m: r.bestCanon, plies: 2 * x.mate - 1 }); return false; }
+    calMates.push(r.bestCanon);
+  });
+  if (slower.length) return out;
   const c4 = c.none ? null : c.p;
   out.alt = nearFlat(prevTps, komi) ? maxOf(c4, a.p) : c4;
   out.altMove = c.move ?? null; out.altNone = !!c.none;

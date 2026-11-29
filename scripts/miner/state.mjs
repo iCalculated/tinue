@@ -15,6 +15,7 @@ export class State {
     this.tx(() => {
       this.db.exec(`CREATE TABLE IF NOT EXISTS games(id INTEGER PRIMARY KEY, state TEXT NOT NULL, tries INT NOT NULL DEFAULT 0, starved INT NOT NULL DEFAULT 0, updated INT, error TEXT, cpu INT, result TEXT, batch TEXT);
         CREATE TABLE IF NOT EXISTS batches(name TEXT PRIMARY KEY, created INT NOT NULL, sealed INT NOT NULL DEFAULT 0, known TEXT, run TEXT);
+        CREATE TABLE IF NOT EXISTS provs(id INTEGER PRIMARY KEY, j TEXT NOT NULL UNIQUE);
         CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
         INSERT OR IGNORE INTO meta VALUES ('schema', '1'), ('method', '${METHOD}')`);
     });
@@ -29,11 +30,13 @@ export class State {
   setMeta(k, v) { this.run('INSERT INTO meta VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', k, v); }
   close() { this.db.close(); }
 
+  // what mines a game from here on (engine, dump, code, configuration): kept with each result, as `prov`
+  mining(o) { const j = J(o); this.run('INSERT OR IGNORE INTO provs(j) VALUES (?)', j); this.prov = this.get('SELECT id FROM provs WHERE j = ?', j).id; }
   ids() { return new Set(this.all('SELECT id FROM games').map((r) => r.id)); }
   errors(maxTries) { return this.all("SELECT id FROM games WHERE state = 'error' AND tries < ? ORDER BY updated, id", maxTries).map((r) => r.id); }
   begin(id) { this.run("INSERT INTO games(id, state, tries, updated) VALUES (?, 'running', 1, ?) ON CONFLICT(id) DO UPDATE SET state = 'running', tries = tries + 1, updated = excluded.updated, error = NULL", id, Date.now()); }
   done(id, result) {
-    this.run("INSERT INTO games(id, state, tries, updated, cpu, result) VALUES (?, 'done', 0, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET state = 'done', updated = excluded.updated, cpu = excluded.cpu, result = excluded.result, error = NULL", id, Date.now(), result.cpu || 0, J(result));
+    this.run("INSERT INTO games(id, state, tries, updated, cpu, result) VALUES (?, 'done', 0, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET state = 'done', updated = excluded.updated, cpu = excluded.cpu, result = excluded.result, error = NULL", id, Date.now(), result.cpu || 0, J({ ...result, prov: this.prov }));
   }
   // starved: not the game's fault, up to maxStarved times. -> the row's state afterwards
   fail(id, error, { starved = false, cpu = 0 }, cfg) {
@@ -41,7 +44,7 @@ export class State {
       const r = this.get('SELECT tries, starved FROM games WHERE id = ?', id);
       const s = r.starved + (starved ? 1 : 0), free = starved && s < cfg.maxStarved, tries = r.tries - (free ? 1 : 0), state = tries >= cfg.maxTries ? 'quarantined' : 'error';
       this.run('UPDATE games SET state = ?, tries = ?, starved = ?, updated = ?, error = ?, cpu = ? WHERE id = ?', state, tries, s, Date.now(), error, Math.round(cpu), id);
-      return { state, free };
+      return { state, free, tries };
     });
   }
   // stopped before it finished: as if it had not started

@@ -1,14 +1,13 @@
 // One game in one process (the parent spawns it, bounds it and kills it). Stdin: one JSON line, then held open: its end
-// means the parent is gone. fd 3: JSON lines, {hb, ext} while working, then {result} or {error, starved?, run?}.
+// means the parent is gone (a CPU limit set by the parent ends it even where no event is read). fd 3: JSON lines, {hb, ext} while working, then {result} or {error, starved?, run?}.
 import fs from 'node:fs';
-import path from 'node:path';
 import { Game } from '../../shared/tak.js';
 import { altsAt, buildSolution, findTinue, hiddenWins, lostBefore } from './prove.mjs';
 import { candidates, replay, scanGame } from './detect.mjs';
 import { altMax, altOf, decide, pre0Of, shorterThan } from './screen.mjs';
 import { confirmKeys, gate8M, validateRow } from './verify.mjs';
 import { Engines, Starved, halfKomi } from './engine.mjs';
-import { posOf, readKnown } from './known.mjs';
+import { isKnown, readKnown } from './known.mjs';
 import { isMain, msg } from './util.mjs';
 
 const selfMs = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
@@ -49,7 +48,7 @@ export async function mineGame(row, cfg, known, { eng, work, beat = () => {} }) 
 async function tryCand(rec, row, G, cfg, known, { search, clock, work, beat }) {
   const { komi } = G, i = rec.ply, tps = G.tps[i], prevTps = G.tps[i - 1], line = G.moves.slice(i);
   const no = (why, extra) => { Object.assign(rec, { reject: why }, extra); return null; };
-  if (known.tps.has(tps) || known.pos.has(posOf(tps))) return no('dup');
+  if (isKnown(known, tps)) return no('dup');
   const t = findTinue(tps, komi, cfg);
   clock.to('prove');
   if (t.reject) return no(t.reject);
@@ -79,8 +78,8 @@ async function tryCand(rec, row, G, cfg, known, { search, clock, work, beat }) {
   clock.to('syn'); beat('gate');
   if (shorter) return no('shorter');
   const base = { tps, komi, plies: a.plies, tree: a.tree };
-  let gate = { ok: true, searches: 0 };
-  if (a.plies >= 3) { gate = await gate8M(base, search, cfg); clock.to('gate'); beat('gate'); }
+  const gate = await gate8M(base, search, cfg);
+  clock.to('gate'); beat('gate');
   if (!gate.ok) return no('gate:' + gate.flags[0]);
   const conf = await confirmKeys(base, search, cfg, work, (ms) => { clock.ms.deep += ms; });
   clock.to('gate'); beat('gate');
@@ -108,7 +107,7 @@ async function tryCand(rec, row, G, cfg, known, { search, clock, work, beat }) {
   clock.to('gate');
   if (bad.length) return no('invalid:' + bad[0]);
   const side = { ...swing, id, size: 6, plies: a.plies, turn: 1, altMove: alt.altMove, altsUnk: h.unk + (at.unk || 0), ...(at.capped ? { altsAtCapped: true } : {}),
-    syn6: { pre0_p: rec.pre0_p, alt_p: alt.alt, evalKomi: komi === 0 ? 2 : komi, hk: halfKomi(komi), komiClamped: false, slower6: [], why: [] },
+    syn6: { pre0_p: rec.pre0_p, alt_p: alt.alt, evalKomi: komi === 0 ? 2 : komi, hk: halfKomi(komi), komiClamped: false, slower6: [], calMates: alt.calMates, why: [] },
     gate: { ok: true, searches: gate.searches }, confirm: conf.confirm, thr: altMax(a.plies, cfg), v: 'psn1' };
   rec.emitted = true;
   return { row: pz, side };
@@ -119,7 +118,7 @@ if (isMain(import.meta.url)) {
   let eng = null, buf = '', begun = false;
   const gone = () => { eng?.close(); process.exit(3); };
   const main = async (input) => {
-    const { row, cfg, knownSha, knownNow, test } = input, work = path.join(cfg.stateDir, 'work');
+    const { row, cfg, knownSha, knownNow, test } = input, work = process.cwd();
     const poison = test && new RegExp(`(?:^|,)${row.id}:(\\w+)`).exec(process.env.MINER_POISON || '')?.[1]; // (tests only)
     if (poison === 'loop') for (;;);
     if (poison === 'exit') process.abort();

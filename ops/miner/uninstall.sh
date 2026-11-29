@@ -13,6 +13,9 @@ run systemctl disable --now tinue-miner.timer || true
 run systemctl stop tinue-miner.service tinue-miner-fetch.service tinue-miner-known.service || true
 for u in tinue-miner.timer tinue-miner.service tinue-miner-fetch.service tinue-miner-known.service; do run rm -f "/etc/systemd/system/$u"; done
 run systemctl daemon-reload
+run systemctl reset-failed tinue-miner.service tinue-miner-fetch.service tinue-miner-known.service 2>/dev/null || true
+run rm -f /var/lib/systemd/timers/stamp-tinue-miner.timer # with it, installing again would start a run at once
+run rm -rf /var/lib/tinue-build/deep-miner
 run rm -rf /opt/tinue-miner
 if [ -n "$PURGE" ]; then
   run rm -rf /var/lib/tinue-miner /var/lib/tinue-miner-known /etc/tinue-miner

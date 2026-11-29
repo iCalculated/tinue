@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +14,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Game } from '../shared/tak.js';
 import { makeConfig } from './miner/config.mjs';
 import { cleanRow, eligible, getRow, openDump, validateDump } from './miner/dump.mjs';
-import { exportKnown, gidOf, posOf, readKnown } from './miner/known.mjs';
+import { exportKnown, gidOf, imagesOf, posOf, readKnown } from './miner/known.mjs';
 import { Syntaks, Starved, view } from './miner/engine.mjs';
 import { candidates, replay } from './miner/detect.mjs';
 import { altOf, decide, pre0Of, shorterThan } from './miner/screen.mjs';
@@ -47,6 +48,7 @@ function mkDump(file, games) {
 }
 const engineFile = (mode = 'ok') => { const f = path.join(T, `eng-${mode}.sh`); if (!fs.existsSync(f)) fs.writeFileSync(f, `#!/bin/sh\nexec '${process.execPath}' --no-warnings '${path.join(ROOT, 'scripts/lib/fake-syntaks.mjs')}' ${mode}\n`, { mode: 0o755 }); return f; };
 const mkKnown = (f, rows = [['p5-1', 'x6/x6/x6/x6/x6/x6 1 1']], at = Date.now()) => fs.writeFileSync(f, `# tinue-known v1 ${new Date(at).toISOString()} ${new Date(at).toISOString()}\n${rows.map((r) => r.join('\t')).join('\n')}\n# end ${rows.length}\n`);
+const fetched = (d, o = {}) => fs.writeFileSync(`${d}/raw/fetch.json`, JSON.stringify({ at: '', ok: true, okAt: new Date().toISOString(), ...o }));
 let wn = 0;
 function world({ games = [], engine = 'ok', conf = {}, known } = {}) {
   const d = path.join(T, 'w' + ++wn), o = { stateDir: `${d}/state`, rawDir: `${d}/raw`, batchDir: `${d}/batches`, known: `${d}/known.tsv`, offFile: `${d}/OFF`, syntaks: engineFile(engine), deepBin: '', knownMin: 1, minFreePct: 0, cursorBase: 1000, gameWall: 20, gameCpu: 20, dbCap: 1 << 24, ...conf };
@@ -54,6 +56,7 @@ function world({ games = [], engine = 'ok', conf = {}, known } = {}) {
   const file = `${d}/miner.json`; fs.writeFileSync(file, JSON.stringify(o));
   if (games.length) mkDump(`${d}/raw/games.db`, games.map((g, i) => ({ id: 1001 + i, ...g })));
   mkKnown(o.known, known);
+  if (games.length) fetched(d);
   return { d, file, cfg: makeConfig(o), set: (p) => { Object.assign(o, p); fs.writeFileSync(file, JSON.stringify(o)); } };
 }
 const CLEAN = { PATH: process.env.PATH, TMPDIR: os.tmpdir() };
@@ -204,8 +207,9 @@ await test('screen: the rule; unknowns fail closed; slower wins; no move left; k
   const g = Game.fromTPS(ROAD1), all = g.legalMoves().map((m) => g.moveToPTN(m));
   s = mock(() => { throw new Error('asked'); }); a = await altOf({ ...base, keys: all }, s, c); assert.equal(a.alt, 0); assert.ok(a.altNone); a = await altOf({ ...base, keys: all, komi: 0 }, s, c); assert.equal(a.alt, null); assert.equal(s.log.length, 0);
   // komi 0: the real komi only finds wins; the value is komi 2's; mates there are excluded, four of them are unknown
-  s = mock((q, i) => (q.hk === 0 ? res(0.9) : i === 2 ? res(1, 2, 'a1') : res(0.2, null, 'b1'))); a = await altOf({ ...base, komi: 0 }, s, c); assert.equal(a.alt, 0.2); assert.deepEqual(a.calMates, ['a1']); assert.deepEqual(a.slower, []); assert.deepEqual(s.log.at(-1).exclude, ['f4', 'Cf4', 'a1']);
-  let k = 0; const f4 = ['a1', 'a2', 'a5', 'a6']; a = await altOf({ ...base, komi: 0 }, mock((q) => (q.hk === 0 ? res(0.1) : res(1, 2, f4[k++]))), c); assert.equal(a.alt, null);
+  const black = { ...base, tps: ROAD1.replace(/1 7$/, '2 7'), komi: 0 }; // (komi helps Black alone)
+  s = mock((q, i) => (q.hk === 0 ? res(0.9) : i === 2 ? res(1, 2, 'a1') : res(0.2, null, 'b1'))); a = await altOf(black, s, c); assert.equal(a.alt, 0.2); assert.deepEqual(a.calMates, ['a1']); assert.deepEqual(a.slower, []); assert.deepEqual(s.log.at(-1).exclude, ['f4', 'Cf4', 'a1']); assert.deepEqual(s.log.filter((q) => q.searchmoves).map((q) => [q.hk, q.searchmoves]), [[0, ['a1']]]);
+  let k = 0; const f4 = ['a1', 'a2', 'a5', 'a6']; a = await altOf(black, mock((q) => (q.hk === 0 ? res(0.1) : res(1, 2, f4[k++]))), c); assert.equal(a.alt, null);
   assert.equal(nearFlat(FLATTISH, 0), false); const flat = `${'1,2,1,2,1,2/'.repeat(5)}1,2,1,x3 1 18`; assert.equal(nearFlat(flat, 0), true);
   s = mock((q) => res(q.hk === 0 ? 0.6 : 0.2)); a = await altOf({ ...base, prevTps: flat, komi: 0 }, s, c); assert.equal(a.alt, 0.6);
   s = mock((q) => res(q.hk === 0 ? 0.1 : 0.7)); assert.equal(await pre0Of({ prevTps: flat, komi: 0 }, s, c), 0.9); assert.equal(s.log.length, 2); // (the loser is to move)
@@ -229,7 +233,7 @@ await test('verify: the 8M gate, the keys, and the row check catching every kind
   for (const [i, f] of M3.entries()) assert.ok(mut(f).length, `mutation ${i}: ${f}`);
   const p3 = { tps: ROAD1, komi: 2, plies: 3, tree: { a1: { r: 'a2', n: 'win' } } }, res = (mate, best = 'a1') => ({ none: false, exact: true, p: 1, mate, best, bestCanon: best });
   const G = (f) => { const l = []; return gate8M(p3, async (h, t, k, nodes, o = {}) => { l.push(o); assert.equal(nodes, 8e6); assert.equal(h, 256); return f(l.length, o); }, c).then((x) => ({ ...x, l })); };
-  assert.deepEqual((await G(() => res(1))).flags, ['shorter']); assert.deepEqual((await G((i) => res(i === 1 ? 2 : 2))).flags, ['missingKey']); let x = await G((i) => res(i === 1 ? 2 : 3)); assert.ok(x.ok); assert.deepEqual(x.l[1].exclude, ['a1']); assert.ok((await G(() => res(null))).ok);
+  assert.deepEqual((await G(() => res(1))).flags, ['shorter']); assert.deepEqual((await G((i) => res(i === 1 ? 2 : 2))).flags, ['missingKey']); let x = await G((i) => res(i === 1 ? 2 : null)); assert.ok(x.ok); assert.deepEqual(x.l[1].exclude, ['a1']); assert.ok((await G(() => res(null))).ok);
   await assert.rejects(G(() => { throw new Error('engine timeout'); }), /timeout/);
   const K = (f, p = p3) => confirmKeys(p, async (h, t, k, nodes, o = {}) => f(o, nodes), c, T);
   x = await K((o) => { assert.deepEqual(o.searchmoves, ['a1']); return res(2); }); assert.deepEqual(x, { ok: true, confirm: [{ key: 'a1', by: 'syntaks' }] });
@@ -323,8 +327,114 @@ await test('one run at a time; early failures are in status.json; --status exit 
   w = world({}); r = await mine(w); assert.equal(r.code, 1); assert.match(stat(w).lastError.msg, /no games dump/);
   w = world({ games: [GAME('A1')], engine: 'noexclude' }); r = await mine(w); assert.equal(r.code, 1); assert.match(stat(w).lastError.msg, /preflight/); assert.equal(ledger(w).length, 0); assert.equal((await mine(w, {}, ['--preflight'])).code, 1);
   w = world({ games: [GAME('A1')] }); r = await mine(w, {}, ['--preflight']); assert.equal(r.code, 0, r.out); assert.equal(status(w.cfg, 50).code, 1); await mine(w);
-  assert.equal(status(w.cfg, 50).code, 0); assert.equal(status(w.cfg, 50, Date.now() + 51 * 3600e3).code, 1); fs.writeFileSync(`${w.d}/raw/fetch.json`, JSON.stringify({ at: '', ok: false, okAt: new Date(Date.now() - 60 * 3600e3).toISOString() })); assert.match(status(w.cfg, 50).text, /fetch keeps failing/); assert.equal((await mine(w, {}, ['--status'])).code, 1);
+  assert.equal(status(w.cfg, 50).code, 0); assert.equal(status(w.cfg, 50, Date.now() + 51 * 3600e3).code, 1); fs.writeFileSync(`${w.d}/raw/fetch.json`, JSON.stringify({ at: '', ok: false, okAt: new Date(Date.now() - 60 * 3600e3).toISOString() })); assert.match(status(w.cfg, 50).text, /no good fetch/); assert.equal((await mine(w, {}, ['--status'])).code, 1);
   fs.writeFileSync(`${w.d}/raw/fetch.json`, JSON.stringify({ at: '', ok: false, okAt: new Date().toISOString() })); assert.equal(status(w.cfg, 50).code, 0);
+});
+
+// ---- what the review of the first version found
+await test('a row with an integer too large for JavaScript, or a NUL in its text, costs that row alone', async () => {
+  for (const col of ['date', 'komi', 'rating_white']) {
+    const w = world({ games: [GAME('A1'), GAME('B1'), DULL] }), db = new DatabaseSync(`${w.d}/raw/games.db`); db.exec(`UPDATE games SET ${col} = 1152921504606846976 WHERE id = 1001`); db.close();
+    const r = await mine(w); assert.equal(r.code, 0, r.out); whole(w, IDS(3), 1); assert.match(rowsOf(w, 'games.jsonl')[0].reject, /^bad row/, col);
+  }
+  const w = world({ games: [GAME('A1'), DULL] }), db = new DatabaseSync(`${w.d}/raw/games.db`), k = Object.keys(DULL);
+  for (const id of [1152921504606846976n, -1152921504606846976n]) db.prepare(`INSERT INTO games(id,${k.join(',')}) VALUES (${id},${k.map(() => '?')})`).run(...Object.values(DULL));
+  db.exec("UPDATE games SET notation = 'P A1' || char(0) || 'P B1' WHERE id = 1001"); db.close();
+  assert.equal(validateDump(`${w.d}/raw/games.db`).maxId, 1002);
+  const d = openDump(w.cfg); assert.deepEqual(eligible(d.db, w.cfg), [{ id: 1001, len: 9 }, { id: 1002, len: DULL.notation.length }]); assert.deepEqual(eligible(d.db, w.cfg, { backlog: true }), []); d.db.close();
+  await mine(w); whole(w, IDS(2), 0); assert.equal(rowsOf(w, 'games.jsonl')[0].reject, 'bad row: notation');
+});
+await test('fetch: a damaged games.db is replaced, not compared with; a fetch that never ends is on record', async () => {
+  const w = world({ conf: { url: `http://127.0.0.1:${PORT}/g.gz`, fetchSecs: 10 } }), A = fs.readFileSync(mkDump(`${T}/d.db`, [1, 2, 3].map((i) => ({ id: 1000 + i, ...DULL })))), one = fs.readFileSync(mkDump(`${T}/e.db`, [{ id: 1001, ...DULL }]));
+  let body = zlib.gzipSync(A), hang = false;
+  const srv = http.createServer((q, r) => { if (hang) return; r.writeHead(200, { etag: '"x"' }); r.end(body); }); await new Promise((r) => srv.listen(PORT, '127.0.0.1', r));
+  const go = () => { const c = spawn(process.execPath, ['--no-warnings', path.join(M, 'fetch.mjs'), '--config', w.file, '--allow-test-url'], { env: CLEAN }); c.done = new Promise((res) => c.on('close', (code) => res({ code, ...JSON.parse(fs.readFileSync(`${w.d}/raw/fetch.json`, 'utf8')) }))); return c; };
+  const now = () => fs.readFileSync(`${w.d}/raw/games.db`);
+  try {
+    let r = await go().done; assert.equal(r.code, 0, r.error); const okAt = r.okAt;
+    fs.writeFileSync(`${w.d}/raw/games.db`, Buffer.alloc(5000));
+    body = zlib.gzipSync(one); r = await go().done; assert.equal(r.code, 1); assert.match(r.error, /shrank/); // the last good one's numbers still count
+    body = zlib.gzipSync(A); r = await go().done; assert.equal(r.code, 0, r.error); assert.ok(now().equals(A));
+    fs.writeFileSync(`${w.d}/raw/games.db`, Buffer.alloc(5000)); fs.rmSync(`${w.d}/raw/meta.json`); r = await go().done; assert.equal(r.code, 0, r.error); assert.ok(now().equals(A));
+    hang = true; const good = JSON.parse(fs.readFileSync(`${w.d}/raw/fetch.json`, 'utf8')).okAt; assert.ok(good >= okAt);
+    const c = go(); await until(() => JSON.parse(fs.readFileSync(`${w.d}/raw/fetch.json`, 'utf8')).ok === false, 'a record of the start'); c.kill('SIGKILL'); r = await c.done; assert.equal(r.ok, false); assert.equal(r.okAt, good); assert.match(r.error, /did not finish/);
+  } finally { srv.closeAllConnections(); srv.close(); }
+});
+await test('--status: no fetch for too long, whatever it last said; times ahead of the clock; new quarantines', async () => {
+  const w = world({ games: [DULL] }), ago = (h) => new Date(Date.now() - h * 3600e3).toISOString(), st = (o) => fs.writeFileSync(`${w.d}/state/status.json`, JSON.stringify({ lastSuccess: ago(1), ...o })), code = () => status(w.cfg, 50).code;
+  st({}); assert.equal(code(), 0); fetched(w.d, { okAt: ago(60) }); assert.equal(code(), 1); fs.rmSync(`${w.d}/raw/fetch.json`); assert.equal(code(), 1);
+  fetched(w.d, { okAt: ago(-24) }); assert.equal(code(), 1); fetched(w.d); st({ lastSuccess: ago(-24 * 365) }); assert.equal(code(), 1);
+  st({ quarantinedAt: ago(1) }); assert.equal(code(), 1); st({ quarantinedAt: ago(60) }); assert.equal(code(), 0);
+});
+await test('a run in which every game fails is an error, is never a success and quarantines nothing', async () => {
+  const games = LAST.slice(0, 6).map((l) => GAME(l)), env = { MINER_POISON: IDS(6).map((i) => i + ':throw').join() }; let w = world({ games });
+  for (let i = 0; i < 4; i++) { const r = await mine(w, env); assert.equal(r.code, 1, r.out); }
+  assert.equal(stat(w).lastSuccess, null); assert.match(stat(w).lastError.msg, /every game failed/); assert.ok(ledger(w).every((x) => x.state === 'error' && x.tries === 0)); assert.equal(status(w.cfg, 50).code, 1);
+  const r = await mine(w); assert.equal(r.code, 0, r.out); whole(w, IDS(6), 6); assert.equal(status(w.cfg, 50).code, 0);
+  w = world({ games: [GAME('A1'), DULL], conf: { maxTries: 1 } }); await mine(w, { MINER_POISON: '1001:throw' }); assert.ok(stat(w).lastSuccess); assert.equal(stat(w).quarantined, 1); assert.match(status(w.cfg, 50).text, /quarantined/); assert.equal(status(w.cfg, 50).code, 1);
+  w = world({ games: [GAME('A1')] }); await mine(w, { MINER_POISON: '1001:throw' }); assert.equal(stat(w).lastSuccess, null); assert.equal(ledger(w)[0].tries, 1); // (too few to blame the miner)
+});
+await test('a batch that cannot be written is no success; the next run seals it and names it', async () => {
+  const w = world({ games: [GAME('A1')] }); fs.chmodSync(`${w.d}/batches`, 0o550);
+  let r = await mine(w); fs.chmodSync(`${w.d}/batches`, 0o750); assert.equal(r.code, 1, r.out); assert.equal(stat(w).lastSuccess, null); assert.ok(stat(w).lastError);
+  r = await mine(w); assert.equal(r.code, 0, r.out); whole(w, IDS(1), 1); assert.equal(stat(w).lastBatch, batches(w)[0]); assert.ok(stat(w).lastSuccess);
+});
+await test('the manifest names what mined the games, not what sealed them, and the dump as it is on disk', async () => {
+  const w = world({ games: [GAME('A1'), GAME('B1')] }), dumpSha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex'), was = dumpSha(`${w.d}/raw/games.db`), eng = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+  fs.writeFileSync(`${w.d}/raw/meta.json`, JSON.stringify({ sha256: 'not this one', fetchedAt: 'never' }));
+  await mine(w, { MINER_FAILPOINT: 'done' });
+  const bin = `${w.d}/eng2.sh`, old = w.cfg.syntaks; fs.writeFileSync(bin, fs.readFileSync(old, 'utf8') + '# another build\n', { mode: 0o755 }); w.set({ syntaks: bin, scan: { nodes: 999 } }); mkDump(`${w.d}/raw/games.db`, [GAME('A1'), GAME('B1'), DULL].map((g, i) => ({ id: 1001 + i, ...g })));
+  const r = await mine(w); assert.equal(r.code, 0, r.out); whole(w, IDS(3), 2);
+  const m = Object.fromEntries(batches(w).map((b) => [fs.readFileSync(`${w.d}/batches/${b}/games.jsonl`, 'utf8').includes('"gameId":1001') ? 'a' : 'b', JSON.parse(fs.readFileSync(`${w.d}/batches/${b}/manifest.json`, 'utf8'))]));
+  assert.equal(m.a.engine.sha256, eng(old)); assert.equal(m.a.config.scan.nodes, 200000); assert.equal(m.a.dump.sha256, was); assert.equal(m.a.dump.maxId, 1002);
+  assert.equal(m.b.engine.sha256, eng(bin)); assert.equal(m.b.config.scan.nodes, 999); assert.equal(m.b.dump.sha256, dumpSha(`${w.d}/raw/games.db`)); assert.equal(m.b.dump.maxId, 1003);
+});
+await test('a child whose parent is killed while it computes ends by itself, in a directory of its own', async () => {
+  const w = world({ games: [GAME('A1'), GAME('B1')], conf: { gameCpu: 1, gameWall: 4 } }), c = mineP(w, { MINER_POISON: '1001:loop' });
+  await until(() => kidsOf(w), 'a game runs'); c.kill('SIGKILL'); await c.done; await until(() => fs.readdirSync(`${w.d}/state/work`).length === 1, 'its own directory');
+  for (let i = 0; i < 60 && orphans(w); i++) await wait(250);
+  assert.equal(orphans(w), 0); const r = await mine(w); assert.equal(r.code, 0, r.out); whole(w, IDS(2), 2); assert.deepEqual(fs.readdirSync(`${w.d}/state/work`), []);
+});
+await test('gate: any other win the 8M search finds at the root rejects, one ply too', async () => {
+  const c = makeConfig({ deepBin: '' }), res = (mate) => ({ none: false, exact: true, p: 1, mate, best: 'a1', bestCanon: 'a1' }), p3 = { tps: ROAD1, komi: 2, plies: 3, tree: { a1: { r: 'a2', n: 'win' } } };
+  let i = 0; assert.deepEqual((await gate8M(p3, async () => res(++i === 1 ? 2 : 4), c)).flags, ['slower']);
+  const p1 = { tps: ROAD1, komi: 2, plies: 1, tree: 'win' }, log = []; assert.deepEqual((await gate8M(p1, async (h, t, k, n2, o) => { log.push(o); return res(3); }, c)).flags, ['slower']); assert.deepEqual(log.map((o) => o.exclude.slice().sort()), [['Cf4', 'f4']]); assert.ok((await gate8M(p1, async () => res(null), c)).ok);
+});
+await test('screen: komi 0: a win at komi 2 is White\'s at komi 0 too; Black\'s is asked again', async () => {
+  const c = makeConfig({}), res = (p, mate = null, best = 'a1') => ({ none: false, exact: true, p, mate, best, bestCanon: best }), base = { tps: ROAD1, prevTps: FLATTISH, komi: 0, plies: 1, keys: ['f4', 'Cf4'] };
+  let i = 0; let a = await altOf(base, async (h, t, hk) => (hk === 0 ? res(0.2) : ++i === 1 ? res(1, 3) : res(0.2)), c); assert.deepEqual(a.slower, [{ m: 'a1', plies: 5 }]);
+  i = 0; a = await altOf({ ...base, tps: ROAD1.replace(/1 7$/, '2 7') }, async (h, t, hk, n2, o) => (hk === 0 ? (o.searchmoves ? res(1, 4) : res(0.2)) : ++i === 1 ? res(1, 3) : res(0.2)), c); assert.deepEqual(a.slower, [{ m: 'a1', plies: 7 }]);
+});
+await test('dedupe: the same position rotated or mirrored is a duplicate, of the site and within a batch', async () => {
+  const G1 = GAME('A1'), tps = replay({ komi: 4, notation: G1.notation }).tps[10], turnMove = (t) => t.replace(/([A-F])([1-6])/g, (_, c, r) => 'ABCDEF'[+r - 1] + (6 - 'ABCDEF'.indexOf(c))), mirror = (t) => t.replace(/[A-F]/g, (c) => 'FEDCBA'['ABCDEF'.indexOf(c)]);
+  const R = { ...G1, notation: turnMove(G1.notation) }, X = { ...G1, notation: mirror(G1.notation) }, rt = replay({ komi: 4, notation: R.notation }).tps[10]; assert.notEqual(rt, tps); assert.equal(imagesOf(tps).length, 8); assert.ok(imagesOf(tps).includes(posOf(rt)));
+  let w = world({ games: [G1], known: [['x-1', rt]] }); await mine(w); whole(w, IDS(1), 0); assert.equal(rowsOf(w, 'games.jsonl')[0].cands[0].reject, 'dup');
+  w = world({ games: [G1, R, X] }); await mine(w); whole(w, IDS(3), 1); assert.deepEqual(rowsOf(w, 'games.jsonl').map((g) => g.reject), [null, 'dup-final', 'dup-final']);
+});
+await test('validateRow: a missing key deeper in the tree', () => {
+  // a real 5-ply row (game 877903): at the second move two keys win
+  const { row, moves } = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/lib/miner-row.json'), 'utf8')); assert.deepEqual(validateRow(row, moves), []);
+  const x = structuredClone(row), n2 = Object.values(x.tree).map((v) => v?.n).find((v) => v && v !== 'win' && Object.keys(v).length > 1), first = x.meta.mainLine;
+  const off = Object.keys(n2).find((k) => !first.includes(k)); delete n2[off]; assert.ok(validateRow(x, moves).some((b) => /inner key/.test(b)), JSON.stringify(validateRow(x, moves)));
+});
+await test('ops: install checks its sources and a run under way first, and never blames a busy state; the units answer a refused call', async () => {
+  const O = path.join(ROOT, 'ops/miner'), ins = fs.readFileSync(path.join(O, 'install.sh'), 'utf8'), un = fs.readFileSync(path.join(O, 'uninstall.sh'), 'utf8');
+  const part = `${T}/part/ops`; fs.mkdirSync(part, { recursive: true }); fs.cpSync(O, `${part}/miner`, { recursive: true });
+  let r = spawnSync('sh', [`${part}/miner/install.sh`, '--dry-run'], { encoding: 'utf8' }); assert.equal(r.status, 1); assert.match(r.stderr, /LICENSE/); assert.match(r.stderr, /git archive/); assert.doesNotMatch(r.stdout, /useradd/);
+  const bin = `${T}/bin`; fs.mkdirSync(bin); const stub = (n2, s) => fs.writeFileSync(`${bin}/${n2}`, `#!/bin/sh\n${s}\n`, { mode: 0o755 }); stub('id', 'echo 0'); stub('systemctl', 'echo activating'); stub('useradd', `touch '${T}/CHANGED'`);
+  r = spawnSync('sh', [path.join(O, 'install.sh')], { encoding: 'utf8', env: { PATH: `${bin}:/usr/bin:/bin` } }); assert.equal(r.status, 1); assert.match(r.stderr, /under way/); assert.ok(!fs.existsSync(`${T}/CHANGED`));
+  let w = world({ games: [GAME('A1')] }); const s = new State(w.cfg); assert.equal((await mine(w, {}, ['--preflight'])).code, 75); s.close();
+  assert.match(ins, /"\$E" != 75: \]/); assert.match(ins, /-e \/etc\/tinue-miner\/OFF/);
+  // pruning: no .part counts, and what `current` points at stays
+  const opt = `${T}/opt`, rel = `${opt}/releases`; fs.mkdirSync(rel, { recursive: true }); for (const n2 of ['20260101T000000Z-a', '20260102T000000Z-b', '20260103T000000Z-c.part', '20260104T000000Z-d', '20260105T000000Z-e', '20260106T000000Z-f']) fs.mkdirSync(`${rel}/${n2}`); fs.symlinkSync(`${rel}/20260101T000000Z-a`, `${opt}/current`);
+  const prune = /^prune\(\) \{[\s\S]*?^\}/m.exec(ins)[0].replaceAll('/opt/tinue-miner', opt); r = spawnSync('sh', ['-euc', `${prune}\nprune`], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); assert.deepEqual(fs.readdirSync(rel).sort(), ['20260101T000000Z-a', '20260103T000000Z-c.part', '20260104T000000Z-d', '20260105T000000Z-e', '20260106T000000Z-f']);
+  for (const re of [/deep-miner/, /stamp-tinue-miner\.timer/, /reset-failed/]) assert.match(un, re);
+  const unit = (n2) => fs.readFileSync(path.join(O, 'systemd', n2), 'utf8');
+  for (const n2 of ['tinue-miner', 'tinue-miner-fetch', 'tinue-miner-known']) { const u = unit(n2 + '.service'); assert.match(u, /^SystemCallFilter=@system-service @pkey$/m); assert.match(u, /^SystemCallErrorNumber=EPERM$/m); }
+  assert.match(unit('tinue-miner-known.service'), /^PrivateUsers=yes$/m); assert.match(unit('tinue-miner-known.service'), /^PrivatePIDs=yes$/m);
+  // the preflight unit is the run's own unit, so it tries the run's sandbox
+  const sed = /^preflight_unit\(\) \{[\s\S]*?^\}/m.exec(ins)[0]; r = spawnSync('sh', ['-euc', `${sed}\npreflight_unit '${path.join(O, 'systemd/tinue-miner.service')}'`], { encoding: 'utf8' });
+  assert.match(r.stdout, /^ExecStart=.*mine\.mjs .* --preflight$/m); assert.match(r.stdout, /^TimeoutStartSec=10min$/m); assert.doesNotMatch(r.stdout, /^(Wants|After)=/m); assert.equal(r.stdout.match(/^(Private|Protect|SystemCall|Inaccessible|ReadWrite|ReadOnly|Restrict)\w*=.*$/mg).join('\n'), unit('tinue-miner.service').match(/^(Private|Protect|SystemCall|Inaccessible|ReadWrite|ReadOnly|Restrict)\w*=.*$/mg).join('\n'));
 });
 
 // ---- what is committed
@@ -344,7 +454,7 @@ await test('static: no way to write the site: databases, programs, network, path
     assert.equal(/new DatabaseSync/.test(s), ['util.mjs', 'state.mjs'].includes(b), b); if (b === 'util.mjs') assert.match(s, /new DatabaseSync\(u, \{ readOnly: true/);
     assert.equal(/\bfetch\(|node:https?|node:net|node:tls/.test(s), b === 'fetch.mjs', b);
     assert.ok(!/\bexec(File|Sync|FileSync)\(|systemctl|import\.mjs|server\/|tinue\.db|TINUE_DB|log-secret|mint-key|\/Users\/|shell: *true/.test(s), b);
-    for (const m of s.matchAll(/\bspawn(?:Sync)?\(([^,]+),/g)) assert.ok(["'ps'", 'bin', 'this.bin', 'process.execPath'].includes(m[1].trim()), `${b}: ${m[0]}`);
+    for (const m of s.matchAll(/\bspawn(?:Sync)?\(([^,]+),/g)) assert.ok(["'ps'", "'/bin/sh'", 'bin', 'this.bin', 'process.execPath'].includes(m[1].trim()), `${b}: ${m[0]}`);
     assert.ok(!/\b(INSERT|UPDATE|DELETE|DROP|CREATE)\b/.test(s) || ['state.mjs', 'batch.mjs', 'fetch.mjs'].includes(b) || !/\.(prepare|exec|run)\([^)]*\b(INSERT|UPDATE|DELETE|DROP|CREATE)\b/.test(s), b);
   }
 });
@@ -358,7 +468,7 @@ await test('static: ops/miner: no addresses, paths or keys; shell syntax; dry ru
   }
   const unit = (n) => fs.readFileSync(path.join(O, 'systemd', n), 'utf8'), U = { mine: unit('tinue-miner.service'), fetch: unit('tinue-miner-fetch.service'), known: unit('tinue-miner-known.service') };
   for (const [k, s] of Object.entries(U)) { for (const re of [/^Nice=19$/m, /^CPUSchedulingPolicy=idle$/m, /^CPUWeight=idle$/m, /^CPUQuota=100%$/m, /^IOSchedulingClass=idle$/m, /^MemoryMax=/m, /^TimeoutStartSec=/m, /^ProtectSystem=strict$/m, /^NoNewPrivileges=yes$/m, /^CapabilityBoundingSet=$/m, /^ConditionPathExists=!\/etc\/tinue-miner\/OFF$/m, /^InaccessiblePaths=.*-\/var\/lib\/tinue /m, /^InaccessiblePaths=.*-\/etc\/tinue /m, /^InaccessiblePaths=.*-\/srv\/tinue /m]) assert.match(s, re, k); assert.doesNotMatch(s, /MemoryDenyWriteExecute|ProcSubset|EnvironmentFile|\[Install\]/, k); }
-  assert.match(U.mine, /^PrivateNetwork=yes$/m); assert.match(U.mine, /^KillMode=mixed$/m); assert.match(U.known, /^PrivateNetwork=yes$/m); assert.doesNotMatch(U.fetch, /PrivateNetwork/); assert.match(U.known, /^User=tinue$/m); assert.match(U.mine, /^User=tinue-miner$/m); assert.match(U.fetch, /^User=tinue-miner$/m); assert.match(U.mine, /-\/var\/lib\/tinue-backup /); assert.match(U.known, /^ReadOnlyPaths=\/var\/lib\/tinue-backup$/m); assert.match(U.fetch, /^LimitFSIZE=5G$/m);
+  assert.match(U.mine, /^PrivateNetwork=yes$/m); assert.match(U.mine, /^KillMode=mixed$/m); assert.match(U.known, /^PrivateNetwork=yes$/m); assert.doesNotMatch(U.fetch, /PrivateNetwork/); assert.match(U.known, /^User=tinue$/m); assert.match(U.mine, /^User=tinue-miner$/m); assert.match(U.fetch, /^User=tinue-miner$/m); assert.match(U.mine, /-\/var\/lib\/tinue-backup /); assert.match(U.known, /^TemporaryFileSystem=\/var\/lib\/tinue-backup:ro$/m); assert.match(U.known, /^BindReadOnlyPaths=\/var\/lib\/tinue-backup\/latest\.db$/m); assert.match(U.fetch, /^LimitFSIZE=5G$/m);
   assert.match(U.mine, /^ReadWritePaths=\/var\/lib\/tinue-miner\/state \/var\/lib\/tinue-miner\/batches$/m); assert.match(U.fetch, /^ReadWritePaths=\/var\/lib\/tinue-miner\/raw$/m); assert.match(U.known, /^ReadWritePaths=\/var\/lib\/tinue-miner-known$/m);
 });
 

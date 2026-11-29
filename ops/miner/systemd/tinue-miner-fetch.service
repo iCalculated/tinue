@@ -46,6 +46,8 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 RemoveIPC=yes
 SystemCallArchitectures=native
-SystemCallFilter=@system-service
+# a refused call answers EPERM, it does not kill; @pkey: V8
+SystemCallFilter=@system-service @pkey
+SystemCallErrorNumber=EPERM
 ReadWritePaths=/var/lib/tinue-miner/raw
 InaccessiblePaths=-/var/lib/tinue-miner/state -/var/lib/tinue-miner/batches -/var/lib/tinue-miner-known -/var/lib/tinue -/var/lib/tinue-backup -/var/lib/tinue-in -/var/lib/tinue-out -/var/lib/tinue-gate -/var/lib/tinue-build -/etc/tinue -/srv/tinue -/srv/tinue-page

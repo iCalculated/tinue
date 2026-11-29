@@ -13,6 +13,9 @@ import { dumpFile, validateDump } from './dump.mjs';
 const counter = (cap, what) => { let n = 0; const t = new Transform({ transform(b, _, cb) { n += b.length; cb(n > cap ? new Error(`${what} over the size cap`) : null, b); } }); t.total = () => n; return t; };
 const header = (v) => (typeof v === 'string' && /^[\x20-\x7e]{1,200}$/.test(v) ? v : null);
 
+// What the file it replaces held; a damaged one has no say (its meta, if any, still does).
+const lastGood = (file, meta) => { try { return validateDump(file, { full: false }); } catch { return Number.isFinite(meta?.maxId) && Number.isFinite(meta?.count) ? meta : null; } };
+
 export async function fetchDump(cfg, { acceptShrink = false, testUrl = false } = {}) {
   const dir = cfg.rawDir, file = dumpFile(cfg), part = file + '.part', metaFile = path.join(dir, 'meta.json');
   const url = new URL(cfg.url);
@@ -34,7 +37,7 @@ export async function fetchDump(cfg, { acceptShrink = false, testUrl = false } =
   const gz = counter(cfg.gzCap, 'download'), un = counter(cfg.dbCap, 'database');
   try {
     await pipeline(Readable.fromWeb(r.body), gz, zlib.createGunzip(), un, fs.createWriteStream(part, { mode: 0o640, flush: true }));
-    const now = validateDump(part), ref = trust ? meta : old ? validateDump(file, { full: false }) : null;
+    const now = validateDump(part), ref = trust ? meta : old ? lastGood(file, meta) : null;
     if (ref && !acceptShrink && (now.maxId < ref.maxId || now.count < 0.9 * ref.count)) throw new Error(`the dump shrank: ${now.count} games to ${now.maxId}, had ${ref.count} to ${ref.maxId}`);
     const m = { etag: header(r.headers.get('etag')), lastModified: header(r.headers.get('last-modified')), sha256: sha256File(part), bytes: un.total(), gzBytes: gz.total(), ...now, fetchedAt: new Date().toISOString() };
     failpoint('fetch-checked');
@@ -50,11 +53,13 @@ if (isMain(import.meta.url)) {
   try { cfg = loadConfig(argOf('config')); } catch (e) { console.error(msg(e)); process.exit(2); }
   if (isOff(cfg)) { console.log('fetch: off'); process.exit(0); }
   const testUrl = flagOf('allow-test-url'); setTesting(testUrl);
+  const metaOut = path.join(cfg.rawDir, 'fetch.json'), prev = readJson(metaOut), okAt = prev?.okAt ?? null, now = () => new Date().toISOString();
+  // (written first, so that a fetch killed on the way is on record)
+  try { atomicWrite(metaOut, JSON.stringify({ at: now(), okAt, ok: false, changed: false, error: 'started, did not finish' }) + '\n'); } catch (e) { console.error('fetch: ' + msg(e)); process.exit(1); }
   let out;
   try { out = { ok: true, ...(await fetchDump(cfg, { acceptShrink: flagOf('accept-shrink'), testUrl })), error: null }; }
   catch (e) { out = { ok: false, changed: false, error: msg(e.cause ? `${msg(e)}: ${msg(e.cause)}` : e) }; }
-  const prev = readJson(path.join(cfg.rawDir, 'fetch.json'));
-  try { atomicWrite(path.join(cfg.rawDir, 'fetch.json'), JSON.stringify({ at: new Date().toISOString(), okAt: out.ok ? new Date().toISOString() : prev?.okAt ?? null, ...out }) + '\n'); } catch (e) { console.error('fetch: ' + msg(e)); process.exit(1); }
+  try { atomicWrite(metaOut, JSON.stringify({ at: now(), okAt: out.ok ? now() : okAt, ...out }) + '\n'); } catch (e) { console.error('fetch: ' + msg(e)); process.exit(1); }
   console.log(`fetch: ${out.ok ? (out.changed ? `new dump, ${out.count} games to ${out.maxId}` : 'unchanged') : out.error}`);
   process.exit(out.ok ? 0 : 1);
 }

@@ -3,9 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { METHOD } from './config.mjs';
 import { failpoint, fsyncDir, sha256File, writeSynced } from './util.mjs';
-import { posOf } from './known.mjs';
+import { isKnown, posOf } from './known.mjs';
 import { validateRow, verifyManifest } from './verify.mjs';
 
 const REVISION = new URL('../../REVISION', import.meta.url);
@@ -17,17 +16,19 @@ const freeze = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true 
 const thaw = (d) => { try { fs.chmodSync(d, 0o750); for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) thaw(path.join(d, e.name)); } catch { /* gone */ } };
 const wipe = (d) => { thaw(d); fs.rmSync(d, { recursive: true, force: true }); };
 
-// A new batch for finished games that have none. -> its name, or null if there is nothing to seal. ctx: { known, run, moves(id) }
+// A new batch for finished games that have none. -> its name, or null if there is nothing to seal. ctx: { known, moves(id) }
 export function seal(state, cfg, ctx) {
   const names = [];
   for (;;) {
-    if (!state.get("SELECT 1 x FROM games WHERE state = 'done' AND batch IS NULL LIMIT 1")) break;
+    // one batch, one provenance: what mined its games, not what seals them
+    const next = state.get("SELECT json_extract(result, '$.prov') prov FROM games WHERE state = 'done' AND batch IS NULL ORDER BY id LIMIT 1");
+    if (!next) break;
     const base = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
     let name = base;
     for (let i = 2; state.get('SELECT 1 x FROM batches WHERE name = ?', name) || fs.existsSync(path.join(cfg.batchDir, name)); i++) name = `${base}-${i}`;
     state.tx(() => {
-      state.run('INSERT INTO batches(name, created, known, run) VALUES (?, ?, ?, ?)', name, Date.now(), ctx.known.sha256, JSON.stringify(ctx.run));
-      state.run("UPDATE games SET batch = ? WHERE id IN (SELECT id FROM games WHERE state = 'done' AND batch IS NULL ORDER BY id LIMIT ?)", name, cfg.maxBatchGames);
+      state.run('INSERT INTO batches(name, created, known, run) VALUES (?, ?, ?, ?)', name, Date.now(), ctx.known.sha256, state.get('SELECT j FROM provs WHERE id = ?', next.prov).j);
+      state.run("UPDATE games SET batch = ? WHERE id IN (SELECT id FROM games WHERE state = 'done' AND batch IS NULL AND json_extract(result, '$.prov') = ? ORDER BY id LIMIT ?)", name, next.prov, cfg.maxBatchGames);
     });
     failpoint('batch-row');
     build(state, cfg, ctx, name);
@@ -61,13 +62,13 @@ function build(state, cfg, ctx, name) {
   const day = new Date(b.created).toISOString().slice(0, 10).replace(/-/g, '');
   const games = state.all('SELECT id, tries, result FROM games WHERE batch = ? ORDER BY id', name).map((r) => ({ ...JSON.parse(r.result), id: r.id, tries: r.tries }));
   // the last word on duplicates: against the known list as it is now, and everything sealed before
-  const tps = new Set(), pos = new Set(), take = (t) => { tps.add(t); pos.add(posOf(t)); };
+  const tps = new Set(), pos = new Set(), take = (t) => { tps.add(t); pos.add(posOf(t)); }, mine = { tps, pos };
   for (const r of state.all("SELECT json_extract(g.result, '$.puzzle.tps') t FROM games g JOIN batches x ON x.name = g.batch WHERE x.sealed = 1 AND g.batch <> ?", name)) if (r.t) take(r.t);
   const rows = [], side = [], stats = [];
   for (const g of games) {
     let reject = g.reject, p = g.puzzle;
     if (p) {
-      if (ctx.known.tps.has(p.tps) || ctx.known.pos.has(posOf(p.tps)) || tps.has(p.tps) || pos.has(posOf(p.tps))) { reject = 'dup-final'; p = null; }
+      if (isKnown(ctx.known, p.tps) || isKnown(mine, p.tps)) { reject = 'dup-final'; p = null; }
       else { const bad = validateRow(p, ctx.moves?.(g.id) || [...p.meta.history, ...p.meta.gameLine]); if (bad.length) { reject = 'invalid:' + bad[0]; p = null; } }
     }
     if (p) { take(p.tps); rows.push(p); side.push(g.side); }
@@ -80,9 +81,9 @@ function build(state, cfg, ctx, name) {
   put(`puzzles/psn-${day}.jsonl`, jl(rows));
   put(`psn-${day}.jsonl`, jl(side));
   put('games.jsonl', jl(stats));
-  put('report.md', report(state, cfg, { name, rows, side, stats, run, notes: ctx.notes || [] }));
-  writeSynced(path.join(tmp, 'manifest.json'), JSON.stringify({ version: 1, name, createdAt: new Date(b.created).toISOString(), dryRun: true, method: METHOD, code: codeRev(), node: process.version,
-    engine: run.engine ?? null, deep: run.deep ?? null, dump: run.dump ?? null, known: { sha256: ctx.known.sha256, count: ctx.known.count, at: ctx.known.at }, config: cfg, files }, null, 1) + '\n', 0o640);
+  put('report.md', report(state, run.config, { name, known: ctx.known, rows, side, stats, run, notes: ctx.notes || [] }));
+  writeSynced(path.join(tmp, 'manifest.json'), JSON.stringify({ version: 1, name, createdAt: new Date(b.created).toISOString(), dryRun: true, method: run.method, code: run.code, node: run.node,
+    engine: run.engine ?? null, deep: run.deep ?? null, dump: run.dump ?? null, known: { sha256: ctx.known.sha256, count: ctx.known.count, at: ctx.known.at }, config: run.config, files }, null, 1) + '\n', 0o640);
   for (const d of ['puzzles', '.']) fsyncDir(path.join(tmp, d));
   failpoint('batch-tmp');
   const dir = path.join(cfg.batchDir, name);
@@ -94,7 +95,7 @@ function build(state, cfg, ctx, name) {
 }
 
 // Numbers, ids and moves from our own code only: nothing a dump could have written.
-function report(state, cfg, { name, rows, side, stats, run, notes }) {
+function report(state, cfg, { name, rows, side, stats, run, known, notes }) {
   const by = {}, rej = {}, gr = {}, conf = {}, cpu = {}, L = [];
   for (const r of rows) add(by, `${r.plies} ply, komi ${r.komi}`);
   for (const g of stats) { if (g.reject) add(gr, g.reject.replace(/^bad row: .*/, 'bad row').replace(/^invalid:.*/, 'invalid')); for (const c of g.cands) if (c.reject) add(rej, c.reject.replace(/^invalid:.*/, 'invalid')); for (const [k, v] of Object.entries(g.stageCpu)) add(cpu, k, v); }
@@ -115,7 +116,7 @@ function report(state, cfg, { name, rows, side, stats, run, notes }) {
     `| all | ${s(sum(ms))} | ${games.length ? s(sum(ms) / ms.length) : 0} |`, '', `Per game: mean ${ms.length ? s(sum(ms) / ms.length) : 0}, p95 ${ms.length ? s(ms[Math.min(ms.length - 1, Math.floor(0.95 * ms.length))]) : 0}, max ${ms.length ? s(ms.at(-1)) : 0}`, '',
     '## Errors', '', q.length ? q.map((r) => `- game ${r.id}: ${r.state}, ${r.tries} tries`).join('\n') : 'none', '',
     ...(notes.length ? ['## Notes', '', ...notes.map((n) => '- ' + n), ''] : []),
-    '## Provenance', '', `engine ${run.engine?.sha256 ?? '-'}`, `deep ${run.deep?.sha256 ?? '-'}`, `dump ${run.dump?.sha256 ?? '-'} (to game ${run.dump?.maxId ?? '-'})`, `known ${run.known?.sha256 ?? '-'} (${run.known?.count ?? '-'} puzzles)`, `code ${codeRev()}, method ${METHOD}, node ${process.version}`, '');
+    '## Provenance', '', `engine ${run.engine?.sha256 ?? '-'}`, `deep ${run.deep?.sha256 ?? '-'}`, `dump ${run.dump?.sha256 ?? '-'} (to game ${run.dump?.maxId ?? '-'})`, `known ${known.sha256} (${known.count} puzzles)`, `code ${run.code}, method ${run.method}, node ${run.node}`, '');
   return L.join('\n');
 }
 export const engineSha = (f) => (f && fs.existsSync(f) ? sha256File(f) : null);

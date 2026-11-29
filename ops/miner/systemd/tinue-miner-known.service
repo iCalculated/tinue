@@ -28,6 +28,10 @@ ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
 PrivateIPC=yes
+# the server has the same uid: without these two, its /proc entry leads around InaccessiblePaths, and it can be signalled
+# (PrivatePIDs: systemd 257)
+PrivateUsers=yes
+PrivatePIDs=yes
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
@@ -44,7 +48,11 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 RemoveIPC=yes
 SystemCallArchitectures=native
-SystemCallFilter=@system-service
+# a refused call answers EPERM, it does not kill; @pkey: V8
+SystemCallFilter=@system-service @pkey
+SystemCallErrorNumber=EPERM
 ReadWritePaths=/var/lib/tinue-miner-known
-ReadOnlyPaths=/var/lib/tinue-backup
+# of the backups the newest alone
+TemporaryFileSystem=/var/lib/tinue-backup:ro
+BindReadOnlyPaths=/var/lib/tinue-backup/latest.db
 InaccessiblePaths=-/var/lib/tinue -/var/lib/tinue-in -/var/lib/tinue-out -/var/lib/tinue-gate -/var/lib/tinue-build -/var/lib/tinue-miner -/etc/tinue -/srv/tinue -/srv/tinue-page

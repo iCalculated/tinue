@@ -8,6 +8,15 @@ import { argOf } from './config.mjs';
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const posOf = (tps) => tps.trim().split(/\s+/).slice(0, 2).join(' ');
+// The position's eight rotations and reflections, as posOf writes them. (Only the side looked up is turned.)
+export function imagesOf(tps) {
+  const [board, side] = posOf(tps).split(' ');
+  let g = board.split('/').map((r) => r.split(',').flatMap((c) => (c === 'x' ? ['x'] : /^x\d$/.test(c) ? Array(+c[1]).fill('x') : [c])));
+  const out = [], row = (r) => (r.join() + ',').replace(/(?:x,)+/g, (m) => (m.length > 2 ? `x${m.length / 2},` : m)).slice(0, -1), text = (b) => b.map(row).join('/') + ' ' + side;
+  for (let i = 0; i < 4; i++) { out.push(text(g), text(g.map((r) => r.slice().reverse()))); g = g[0].map((_, c) => g.map((r) => r[c]).reverse()); }
+  return out;
+}
+export const isKnown = (k, tps) => k.tps.has(tps) || imagesOf(tps).some((p) => k.pos.has(p));
 export const gidOf = (id) => { const m = /^p[a-z]*(\d+)(-\d+)?$/.exec(id); return m ? +m[1] : null; };
 
 export function exportKnown({ db: file, out, maxAgeHours = 26, now = Date.now() }) {

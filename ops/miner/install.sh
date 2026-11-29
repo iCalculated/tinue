@@ -21,9 +21,30 @@ put() {
 }
 dir() { run install -d -m "$1" -o "$2" -g "$3" "$4"; } # dir MODE OWNER GROUP PATH
 
-# 1. what it needs
+# Keep the three newest whole releases, and the one `current` points at.
+prune() {
+  for old in $(ls -1 /opt/tinue-miner/releases | grep -v '\.part$' | sort -r | sed 1,3d); do
+    [ "/opt/tinue-miner/releases/$old" = "$(readlink /opt/tinue-miner/current)" ] || rm -rf "/opt/tinue-miner/releases/${old:?}"
+  done
+}
+# the run's own unit, sandbox and all, only to try the engine and the known list
+preflight_unit() {
+  sed -e '/^Wants=/d' -e '/^After=/d' -e 's/^\(ExecStart=.*\)$/\1 --preflight/' -e 's/^TimeoutStartSec=.*/TimeoutStartSec=10min/' "$1"
+}
+
+# 1. what it needs; nothing is changed before this is through
+for f in package.json LICENSE shared scripts/miner/mine.mjs deep/check-proof.mjs deep/Cargo.toml deep/Cargo.lock deep/src; do
+  [ -e "$REPO/$f" ] || die "no $f in $REPO (a deployed copy has not all of it). From a checkout:
+  git archive --prefix=miner-src/ --add-virtual-file=miner-src/REVISION:\$(git rev-parse --short=12 HEAD) HEAD package.json LICENSE shared scripts/miner deep ops/miner | ssh HOST tar -x
+and then on the host: sudo sh miner-src/ops/miner/install.sh"
+done
+SHA=$(git -C "$REPO" rev-parse --short=12 HEAD 2>/dev/null || cat "$REPO/REVISION" 2>/dev/null) || die "which commit is this? Write it to $REPO/REVISION"
+case "$SHA" in ''|*[!0-9a-zA-Z]*) die "unreadable REVISION" ;; esac
 if [ -z "$DRY" ]; then
   [ "$(id -u)" = 0 ] || die "run as root"
+  for u in tinue-miner tinue-miner-fetch tinue-miner-known; do case "$(systemctl show -p ActiveState --value $u.service)" in
+    active|activating|deactivating|reloading) die "a run is under way ($u.service): try later, or stop it first; nothing was changed" ;;
+  esac; done
   V=$("$NODE" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0); [ "$V" -ge 24 ] || die "needs node 24 or newer at $NODE (provision.sh)"
   V=$(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p'); [ "${V:-0}" -ge 254 ] || die "needs systemd 254 or newer"
   [ -x /opt/syntaks/syntaks ] || die "no engine at /opt/syntaks/syntaks: run ops/build-syntaks.sh first"
@@ -38,16 +59,15 @@ for d in raw state batches; do dir 750 tinue-miner tinue-miner "/var/lib/tinue-m
 dir 2750 tinue tinue-miner /var/lib/tinue-miner-known
 
 # 3. the code: only what the miner loads
-SHA=$(git -C "$REPO" rev-parse --short=12 HEAD 2>/dev/null || cat "$REPO/REVISION" 2>/dev/null || echo unknown)
 R="/opt/tinue-miner/releases/$(date -u +%Y%m%dT%H%M%SZ)-$SHA"
 say "release $R"
 if [ -z "$DRY" ]; then
-  umask 022; rm -rf "$R.part"; mkdir -p "$R.part/scripts" "$R.part/deep"
+  umask 022; rm -rf /opt/tinue-miner/releases/*.part; mkdir -p "$R.part/scripts" "$R.part/deep"
   cp "$REPO/package.json" "$REPO/LICENSE" "$R.part/"; cp -R "$REPO/shared" "$R.part/shared"; cp -R "$REPO/scripts/miner" "$R.part/scripts/miner"
   cp "$REPO/deep/check-proof.mjs" "$R.part/deep/"; rm -f "$R.part/scripts/miner/calibrate.mjs"; echo "$SHA" > "$R.part/REVISION"
   chown -R root:root "$R.part"; chmod -R u=rwX,go=rX "$R.part"
   mv "$R.part" "$R"; ln -sfn "$R" /opt/tinue-miner/current.new; mv -T /opt/tinue-miner/current.new /opt/tinue-miner/current
-  ls -1d /opt/tinue-miner/releases/*Z-* | sort -r | sed 1,3d | while read -r old; do rm -rf "$old"; done
+  prune
 else echo "[dry-run] copy package.json LICENSE shared/ scripts/miner/ deep/check-proof.mjs; current -> $R; keep 3"; fi
 
 # 4. the Rust prover, compiled by tinue-build (no sudo, no network); without it the miner runs on Syntaks alone
@@ -66,9 +86,18 @@ fi
 C=; for f in "$HERE"/systemd/*; do put 644 "/etc/systemd/system/$(basename "$f")" < "$f"; C=$C$CHANGED; done
 [ -z "$C" ] || run systemctl daemon-reload
 
-# 6. try it: the known list, then the engine. Outside the sandbox: the first real run is what tests that.
-P="runuser -u tinue-miner -- $NODE --no-warnings /opt/tinue-miner/current/scripts/miner/mine.mjs --config /etc/tinue-miner/miner.json --preflight"
+# 6. try it, in the run's own sandbox: the known list, then the engine. (The fetch is first tried by the first night.)
+if [ -e /etc/tinue-miner/OFF ]; then say "done; /etc/tinue-miner/OFF is there, so nothing was tried and the timer is as it was: run this again once it is gone"; exit 0; fi
 run systemctl start tinue-miner-known.service || { run systemctl disable --now tinue-miner.timer || true; die "the list of known puzzles could not be made (journalctl -u tinue-miner-known); timer not enabled"; }
-if [ -n "$DRY" ]; then echo "[dry-run] $P"; else (cd / && $P) || { systemctl disable --now tinue-miner.timer || true; die "preflight failed; timer not enabled"; }; fi
+if [ -n "$DRY" ]; then echo "[dry-run] start tinue-miner-preflight.service (tinue-miner.service with --preflight; not kept)"
+else
+  mkdir -p /run/systemd/system
+  preflight_unit "$HERE/systemd/tinue-miner.service" > /run/systemd/system/tinue-miner-preflight.service; systemctl daemon-reload
+  E=; systemctl start tinue-miner-preflight.service || E=$(systemctl show -p ExecMainStatus --value tinue-miner-preflight.service):
+  rm -f /run/systemd/system/tinue-miner-preflight.service; systemctl reset-failed tinue-miner-preflight.service 2>/dev/null || true; systemctl daemon-reload
+  [ "$E" != 75: ] || die "installed, but a run holds the state, so nothing was tried; the timer is as it was: run this again later"
+  [ -z "$E" ] || { systemctl disable --now tinue-miner.timer || true; die "preflight failed (journalctl -u tinue-miner-preflight); timer not enabled"; }
+  say "preflight passed"
+fi
 if [ -n "$ENABLE" ]; then run systemctl enable --quiet --now tinue-miner.timer; say "done: it runs every night (off: touch /etc/tinue-miner/OFF)"
 else say "done; timer not enabled"; fi

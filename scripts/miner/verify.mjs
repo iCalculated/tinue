@@ -14,12 +14,19 @@ import { cleanRow, getRow } from './dump.mjs';
 import { replay } from './detect.mjs';
 
 const CHECK_PROOF = fileURLToPath(new URL('../../deep/check-proof.mjs', import.meta.url));
+const INNER_NODES = 1e7;
 const DUMP_CAP = 64 << 20;
 
-// A win the tree lacks, or one shorter than it. -> { flags: [kind], searches }
+// A win the tree lacks, one shorter than it, or at the first move any other win at all. -> { flags: [kind], searches }
 export async function gate8M(p, search, cfg) {
   const hk = halfKomi(p.komi), go = (tps, o) => search(cfg.gate.hash, tps, hk, cfg.gate.nodes, o), flags = [];
   let searches = 1;
+  if (p.tree === 'win') { // one ply: the keys are exact by the rules
+    const g = Game.fromTPS(p.tps, p.komi), legal = g.legalMoves().map((m) => g.moveToPTN(m)), keys = winningMoves(g.clone(), 1).moves;
+    const s = keys.length < legal.length ? await go(p.tps, { exclude: keys }) : null;
+    if (s?.mate > 0) flags.push('slower');
+    return { ok: !flags.length, flags, searches: s ? 1 : 0 };
+  }
   const root = await go(p.tps);
   if (root.mate > 0 && 2 * root.mate - 1 < p.plies) flags.push('shorter');
   const g = Game.fromTPS(p.tps, p.komi);
@@ -30,6 +37,7 @@ export async function gate8M(p, search, cfg) {
       if (g.legalMoves().some((m) => !ks.has(g.moveToPTN(m)))) {
         const s = await go(g.toTPS(), { exclude: keys }); searches++;
         if (s.mate > 0 && 2 * s.mate - 1 <= R) flags.push(depth ? 'missingKeyDeep' : 'missingKey');
+        else if (s.mate > 0 && !depth) flags.push('slower');
       }
     }
     const v = node[keys[0]];
@@ -101,7 +109,16 @@ export function validateRow(row, moves, { exact = true } = {}) {
     need(JSON.stringify(m.history) === JSON.stringify(moves.slice(0, m.ply)), 'history');
     const line = moves.slice(m.ply, m.ply + row.plies); need(JSON.stringify(m.gameLine) === JSON.stringify(line), 'gameLine');
     const A = g.toMove, wins1 = (h) => h.legalMoves().some((x) => { const u = h.apply(x), r = h.result(); h.undo(u); return r && r.winner === A; });
-    let depth = 0;
+    let depth = 0, budget = INNER_NODES;
+    // an inner node against brute force: every key, nothing shorter (so the reply stored is a longest one); as far as the budget goes
+    const inner = (h, node, R, at) => {
+      if (!exact || row.plies > 7 || R === row.plies || R < 3 || R > 5 || budget <= 0) return;
+      try {
+        const w = winningMoves(h.clone(), R, { maxNodes: budget }), s = winningMoves(h.clone(), R - 2, { maxNodes: budget });
+        budget -= w.nodes + s.nodes;
+        need(w.moves.sort().join(' ') === Object.keys(node).sort().join(' '), `inner key set at '${at}'`); need(!s.moves.length, `shorter inner win at '${at}'`);
+      } catch (e) { if (e.message !== 'budget') throw e; budget = 0; }
+    };
     const walk = (h, node, R, at) => {
       if (bad.length > 4) return;
       depth = Math.max(depth, row.plies - R + 1);
@@ -119,6 +136,7 @@ export function validateRow(row, moves, { exact = true } = {}) {
         if (x.result()) { bad.push(`reply ends the game at '${at}'`); continue; }
         walk(x, v.n, R - 2, `${at} ${k} ${v.r}`.trim());
       }
+      if (!bad.length) inner(h, node, R, at);
     };
     need((row.plies === 1) === (row.tree === 'win'), 'tree for one ply');
     walk(g, row.tree, row.plies, ''); need(depth === row.plies, 'tree depth');
