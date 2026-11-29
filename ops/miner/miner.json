@@ -1,0 +1,13 @@
+{
+ "stateDir": "/var/lib/tinue-miner/state",
+ "rawDir": "/var/lib/tinue-miner/raw",
+ "batchDir": "/var/lib/tinue-miner/batches",
+ "known": "/var/lib/tinue-miner-known/known.tsv",
+ "offFile": "/etc/tinue-miner/OFF",
+ "syntaks": "/opt/syntaks/syntaks",
+ "deepBin": "/opt/tinue-miner/bin/deep",
+ "url": "https://playtak.com/games_anon.db.gz",
+ "cursorBase": 880521,
+ "backlog": false,
+ "runSecs": 18000
+}

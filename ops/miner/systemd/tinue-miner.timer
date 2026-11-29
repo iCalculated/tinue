@@ -1,0 +1,9 @@
+[Unit]
+Description=nightly puzzle miner (dry run)
+[Timer]
+OnCalendar=*-*-* 03:40:00 UTC
+RandomizedDelaySec=20min
+Persistent=true
+Unit=tinue-miner.service
+[Install]
+WantedBy=timers.target
