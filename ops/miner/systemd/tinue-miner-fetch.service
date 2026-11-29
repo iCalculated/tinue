@@ -5,7 +5,8 @@ ConditionPathExists=!/etc/tinue-miner/OFF
 [Service]
 User=tinue-miner
 Group=tinue-miner
-ExecStart=/usr/local/bin/node --no-warnings /opt/tinue-miner/current/scripts/miner/fetch.mjs --config /etc/tinue-miner/miner.json
+# IPv4 first: the host's IPv6 route to playtak.com loses packets (40 KB/s against 87 MB/s, 2026-11-29)
+ExecStart=/usr/local/bin/node --no-warnings --dns-result-order=ipv4first /opt/tinue-miner/current/scripts/miner/fetch.mjs --config /etc/tinue-miner/miner.json
 Type=oneshot
 UMask=0027
 Nice=19
