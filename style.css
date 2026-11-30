@@ -350,7 +350,7 @@ table.t.hist tr.day th { background: var(--bg3); color: var(--fg); padding: 5px 
 
 @media (max-width: 860px) {
   .puzzle-page { grid-template-columns: 1fr; padding: 8px 8px 16px; }
-  .puzzle-page:not(.analysis):not(.peek) .moves .nav { display: none; } /* step buttons are for the review */
+  .puzzle-page:not(.analysis):not(.peek):not(.missed) .moves .nav { display: none; } /* step buttons are for the review, and beside the PTN Ninja link after a miss */
   .side { gap: 8px; }
   .feedback { padding: 10px 12px; column-gap: 10px; }
   .feedback .icon { width: 34px; height: 34px; font-size: 17px; }
