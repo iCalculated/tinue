@@ -1,10 +1,10 @@
 // The analysis view's Threats toggle, end to end: the real server (server/server.js) on a new database with two
-// fixture puzzles, and the real page in headless Chrome. The opponent's threats (the red line under the engine lines, and red marks over the board: PTN
+// fixture puzzles, and the real page in headless Chrome. The opponent's threats (the red line over the foot of the move list, and red marks over the board: PTN
 // Ninja's, served by a local stand-in) are off by default, as on Lichess (Sasha, 2026-11-22); the Threats button or
 // x shows them, x only while the analysis view is shown (not while solving, not in a field); they stay on while
 // stepping through the puzzle, and the next puzzle starts with them off; turning them on or off moves nothing above the
-// threat line (measured), beside the board and in the phone's dock; the production build (window.TINUE_ANALYSIS false)
-// has no button, and x there changes nothing.
+// threat line (measured), beside the board and in the phone's dock; with the analysis view off (window.TINUE_ANALYSIS false)
+// there is no button, and x there changes nothing.
 // Not part of npm test (it needs Chrome):  node scripts/e2e-threats.mjs [shots dir]
 // Ports: $E2E_PORT (default 9351) for the server, +1 for DevTools. Its database and Chrome profile live in a new
 // directory under $E2E_TMP (else the system's temporary directory), removed at the end. The server has no Syntaks
@@ -101,9 +101,9 @@ setInterval(async () => {
     } catch (e) { cdp('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {}); }
   }
 }, 20);
-// The production build: config.js's TINUE_ANALYSIS held at false (its own assignment ignored)
+// The analysis view off: config.js's TINUE_ANALYSIS held at false (its own assignment ignored)
 let prodScript = null;
-const production = async (on) => {
+const viewOff = async (on) => {
   if (on) prodScript = (await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(window, 'TINUE_ANALYSIS', { get: () => false, set() {}, configurable: false });` })).identifier;
   else if (prodScript) { await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: prodScript }); prodScript = null; }
 };
@@ -138,7 +138,7 @@ const st = () => ev(`(() => { const b = document.querySelector('#moves [data-thr
     marks: document.querySelectorAll('#board .ana-ov .sh.threat').length, ov: !!document.querySelector('#board .ana-ov'), best: document.querySelectorAll('#board .ana-ov .sh.best:not(.lb)').length, hl: (window.__e2e.board().shapeKey || '').split(' ').filter(Boolean).length, threats: (${S}.sol?.threats || []).length, ana: !!document.querySelector('#moves .eng.ana') }; })()`);
 // Every box above the threat line (and the board, the step buttons), to the pixel
 const rects = (sels) => ev(`scrollTo(0, 0), (${JSON.stringify(sels)}).flatMap((s) => [...document.querySelectorAll(s)].map((e, i) => { const r = e.getBoundingClientRect(); return s + '#' + i + ' ' + [r.left, r.top, r.width, r.height].map((v) => v.toFixed(1)).join(','); }))`);
-const ABOVE = ['#board', '#moves .ana-h', '#board-wrap .ana-gauge', '#moves .ana-rows', '#moves .ln', '#moves .ana-thr', '#moves .thr-t', '#moves .mscroll', '#moves .nav'];
+const ABOVE = ['#board', '#moves .ana-h', '#board-wrap .ana-gauge', '#moves .ana-rows', '#moves .ln', '#moves .ana-thr', '#moves .thr-t', '#moves .mscroll', '#moves .nav', '#moves .ana-bar', '#moves .mtable .mrow:first-child'];
 const ABOVE_DOCK = ['#board', '#moves .dock', '#moves .dock .eng-slot', '#moves .chip', '#moves .ana-tape', '#moves .thr-t', '#moves .nav'];
 const showsThreats = (s, where) => { assert.ok(s.marks > 0, where + ': red marks over the board ' + JSON.stringify(s)); assert.equal(s.hl, 0, where + ': no squares highlighted beside them'); assert.match(s.text || '', /^(Tak by|Tinuë by)/, where + ': the threat line'); };
 const showsNone = (s, where) => { assert.equal(s.marks, 0, where + ': no red marks ' + JSON.stringify(s)); assert.equal(s.text, null, where + ': no threat line'); };
@@ -163,6 +163,9 @@ showsNone(s, 'by default');
 step('off by default: a Threats button (unpressed, titled with its key), no threat line; line 1 a mark over the board');
 await shot('d-off.png');
 const r0 = await rects(ABOVE);
+// off, its line leaves no gap: the list begins under the rows and ends at the step buttons (the slot is over its foot, unseen)
+const gap = await ev(`(() => { const q = (s) => document.querySelector('#moves ' + s).getBoundingClientRect(); return [q('.mscroll').top - q('.ana-rows').bottom, q('.nav').top - q('.mscroll').bottom, getComputedStyle(document.querySelector('#moves .ana-thr')).visibility]; })()`);
+assert.ok(gap[0] < 16 && gap[1] < 16 && gap[2] === 'hidden', 'no empty slot when off ' + JSON.stringify(gap));
 await click('#moves [data-thr]'); await sleep(300);
 s = await st();
 assert.equal(s.button.pressed, 'true'); assert.equal(s.thr, true);
@@ -239,6 +242,12 @@ s = await st(); assert.equal(s.button.pressed, 'false'); showsNone(s, 'docked of
 assert.deepEqual(await rects(ABOVE_DOCK), p1, 'docked: nothing above the threat line moved');
 const bh = await ev(`document.querySelector('#moves .dock [data-thr]').getBoundingClientRect().height`);
 assert.ok(bh >= 40, 'a finger-sized button in the dock: ' + bh);
+assert.equal(s.button.name, 'Threats', 'the dock\'s button says what it is');
+for (const w of [320, 360, 390]) {
+  await size(w, 844, true); await sleep(500);
+  const over = await ev(`(() => { const bad = []; for (const e of document.querySelectorAll('#moves .dock button:not(.pvm), #moves .dock .chip, #moves .ana-bar')) { const r = e.getBoundingClientRect(); if (r.width && (r.right > innerWidth + .5 || r.left < -.5 || (!e.matches('.ana-bar') && e.scrollWidth > e.clientWidth + 1))) bad.push(e.className + ' ' + r.right + ' ' + e.scrollWidth + '/' + e.clientWidth); } return bad.concat(document.documentElement.scrollWidth > innerWidth ? ['page'] : []); })()`);
+  assert.deepEqual(over, [], 'the dock fits at ' + w);
+}
 // ... and wholly inside the step row and on screen
 const fit = await ev(`(() => { const b = document.querySelector('#moves .dock [data-thr]').getBoundingClientRect(), r = document.querySelector('#moves .dock .nav').getBoundingClientRect();
   return { b: [b.left, b.top, b.right, b.bottom], r: [r.left, r.top, r.right, r.bottom], w: innerWidth }; })()`);
@@ -273,8 +282,8 @@ assert.deepEqual(stored, [], 'nothing stored');
 await click('#moves [data-thr]'); await sleep(300);
 step('a page load starts with them off; nothing is stored');
 
-// ---------- 5. the production build ----------
-await production(true);
+// ---------- 5. the analysis view off ----------
+await viewOff(true);
 await load('/#/puzzle/thr19');
 assert.equal(await ev('window.TINUE_ANALYSIS'), false);
 await solve();
@@ -285,8 +294,8 @@ await key('x'); await sleep(400);
 assert.equal(await ev(`document.querySelector('#moves').innerHTML`), before, 'x changes nothing');
 assert.equal(await ev(`${S}.thr ?? null`), null);
 assert.equal(await ev(`document.querySelectorAll('#board svg, #board .tb-sq').length`), 0, 'no shapes on the board');
-step('the production build: no Threats button, and x changes nothing');
-await production(false);
+step('the analysis view off: no Threats button, and x changes nothing');
+await viewOff(false);
 
 assert.deepEqual(errors, [], 'page errors');
 clearTimeout(watchdog);

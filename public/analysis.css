@@ -5,7 +5,9 @@
 /* ---------- the header: switch, verdict, source, Threats ---------- */
 .eng.ana.ana { gap: 0; margin: -6px 0 0; padding: 0; border: 0; }
 .ana-h { position: relative; display: flex; align-items: center; gap: 8px; height: 44px; }
-.ana-h .vd { flex: none; width: 132px; font: 700 17px/1.25 "Noto Sans", -apple-system, sans-serif; letter-spacing: -.2px; color: var(--fg-hi); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ana-h .ana-vd { flex: none; width: 132px; }
+.ana-h .vds { display: block; height: 14px; font: 500 11px/14px "Noto Sans", -apple-system, sans-serif; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.ana-h .vd { display: block; height: 22px; font: 700 17px/1.25 "Noto Sans", -apple-system, sans-serif; letter-spacing: -.2px; color: var(--fg-hi); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ana-src, .ana-st { font: 500 12px/1.3 "Noto Sans", -apple-system, sans-serif; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ana-src { font-size: 11px; line-height: 16px; height: 16px; flex: 1 1 0; min-width: 0; text-align: right; }
 .ana-src .src.src, .ana-st .src.src { margin: 0; font: inherit; color: inherit; }
@@ -34,7 +36,7 @@
   .puzzle-page.ana-on .session .streak:empty { display: flex; }
 }
 /* ---------- the rows: always as many, one height, a hairline between them ---------- */
-.ana-rows { border-top: 1px solid var(--line); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: pan-y; }
+.ana-rows { border: solid var(--line); border-width: 1px 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: pan-y; }
 .eng.ana .ana-row.ln { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; min-height: 0; padding: 0 4px 0 6px; border-radius: 0; background: none; cursor: pointer; }
 .eng.ana .ana-row.ln + .ana-row { box-shadow: inset 0 1px 0 var(--line); }
 .eng.ana .ana-row.ln.empty { cursor: default; }
@@ -46,6 +48,10 @@
 .eng.ana .ana-row .chip.s2 { background: #0b0f0e; color: var(--p1); box-shadow: inset 0 0 0 1px #57534d; }
 .eng.ana .ana-row .chip.s0 { background: var(--bg3); color: var(--fg); }
 .eng.ana .ana-row .chip.pr { font-weight: 800; }
+/* an estimate's chip: the same three parts, thin, along its foot */
+.eng.ana .ana-row .chip.wd { position: relative; padding-bottom: 5px; }
+.eng.ana .ana-row .chip.wd::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: 4px; height: 3px; border-radius: 1px; box-shadow: 0 0 0 1px rgba(128, 124, 116, .75);
+  background: linear-gradient(to right, var(--p1) 0 var(--w), #8f8a82 var(--w) var(--d), #0b0f0e var(--d) 100%); }
 @media (hover: hover) { .eng.ana .ana-row .chip:hover:enabled { filter: brightness(1.1); } }
 .eng.ana .ana-row.guess .chip, .eng.ana .ana-row.guess .pvline { opacity: .6; }
 .eng.ana .ana-row .pvline { flex: 1 1 0; gap: 0; align-items: center; min-height: 0; height: 28px; overflow: hidden; flex-wrap: nowrap;
@@ -66,10 +72,13 @@
 .eng.ana .ana-row .chip[hidden] + .pvline { display: none; }
 .eng.ana .ana-row .ana-msg { font: 13px/1.3 "Noto Sans", -apple-system, sans-serif; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ana-row + .ana-row .ana-msg { color: var(--muted); }
-.eng.ana .ana-thr.threat { height: 22px; margin: 0; padding: 3px 0 0 6px; border-top: 1px solid var(--line); font-size: 12.5px; }
-.eng.ana .ana-thr.none, .ana-st .none { color: var(--muted); }
+/* Threats on: their line lies over the foot of the move list, which scrolls on under it, so no box moves either way */
+.puzzle-page.ana-on .ana-thr.threat { position: relative; z-index: 1; height: 22px; margin: -22px 0 0; padding: 3px 0 0; border-top: 1px solid var(--line); background: var(--bg2); font-size: 12.5px; }
+.puzzle-page.ana-on .ana-thr:empty { visibility: hidden; }
+.puzzle-page.ana-on .mtable.thr { padding-bottom: 22px; }
+.puzzle-page.ana-on .ana-thr.none, .ana-st .none { color: var(--muted); }
 /* ---------- the move list: the step row's height and the way back's place always held ---------- */
-.puzzle-page.ana-on .mscroll { height: 240px; margin-top: 0; overflow-anchor: none; }
+.puzzle-page.ana-on .mscroll { height: 232px; margin-top: 3px; overflow-anchor: none; }
 .puzzle-page.ana-on .mtable .mcell { position: relative; padding-right: 20px; }
 .puzzle-page.ana-on .mtable .mv { overflow-wrap: normal; white-space: nowrap; }
 .puzzle-page.ana-on .mcell > .mv[data-v]::after { content: attr(data-v); position: absolute; right: 4px; top: 50%; transform: translateY(-50%); font: 10px/1 "Noto Sans", -apple-system, sans-serif; text-decoration: none; color: var(--muted); opacity: .8; font-variant-numeric: tabular-nums; }
@@ -80,13 +89,19 @@
 .puzzle-page.ana-on .ana-x { position: absolute; right: 0; top: 2px; width: 24px; height: 24px; padding: 0; color: var(--muted); font-size: 15px; text-decoration: none; }
 .puzzle-page.ana-on .ana-x:hover { color: var(--bad); }
 .puzzle-page.ana-on .moves .ana-back { flex: none; width: auto; height: auto; margin: 0 0 0 auto; padding: 4px 0; white-space: nowrap; }
-/* ---------- the gauge: White's share from the bottom (a Tak board has no White side: it never turns) ---------- */
+/* ---------- the gauge and the bar: White's share from the bottom or the left, then the draws', then Black's (a Tak board
+   has no White side: it never turns) ---------- */
 .ana-gauge { position: absolute; left: calc(100% + 6px); width: 12px; border-radius: 3px; overflow: hidden; background: var(--p2); box-shadow: 0 0 0 1px #4b4741; pointer-events: none; }
 .ana-gauge i, .ana-bar i { position: absolute; inset: 0; background: var(--p1); transform-origin: 50% 100%; transition: transform .3s ease, opacity .2s; }
 .ana-bar i { transform-origin: 0 50%; }
-.ana-gauge::after, .ana-bar::after { content: ''; position: absolute; inset: 0; background: linear-gradient(#6b655e, #6b655e) 0 25% / 100% 1px no-repeat, linear-gradient(#9a6a3a, #9a6a3a) 0 50% / 100% 2px no-repeat, linear-gradient(#6b655e, #6b655e) 0 75% / 100% 1px no-repeat; opacity: .8; }
-.ana-bar { display: none; position: relative; height: 4px; overflow: hidden; background: var(--p2); }
-.ana-bar::after { background: linear-gradient(#9a6a3a, #9a6a3a) 50% 0 / 2px 100% no-repeat; }
+.ana-gauge i.d, .ana-bar i.d { background: #8f8a82; }
+.ana-gauge::after { content: ''; position: absolute; inset: 0; background: linear-gradient(#6b655e, #6b655e) 0 25% / 100% 1px no-repeat, linear-gradient(#9a6a3a, #9a6a3a) 0 50% / 100% 2px no-repeat, linear-gradient(#6b655e, #6b655e) 0 75% / 100% 1px no-repeat; opacity: .8; }
+.ana-bar { display: block; position: relative; height: 18px; margin: 0 1px 8px; border-radius: 3px; overflow: hidden; background: var(--p2); box-shadow: 0 0 0 1px #4b4741; }
+.ana-bar.ana-bar b { position: absolute; left: 0; right: 0; top: 0; padding: 0 6px; font: 700 11px/18px "Noto Sans", -apple-system, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: left; color: #1f1d1a; }
+.ana-bar.ana-bar b.d { padding: 0; text-align: center; font-size: 10.5px; letter-spacing: -.2px; color: #0f0e0c; }
+.ana-bar.ana-bar b.b { text-align: right; color: var(--p1); }
+.ana-bar.ana-bar b.m { text-align: center; }
+.ana-bar.ana-bar b.m.on2 { color: var(--p1); }
 /* ---------- the marks over the frame (board.css .tb-ov draws them; .tb's colours) ---------- */
 .ana-ov.ana-ov { --eng: #9fd0ff; --yours: #ffb36b; --threat: #ffa59c; --case: #121816; --p1b: #9a948a; --p2b: #5f6b67; left: 0; right: auto; bottom: auto; z-index: 1; opacity: .9; transition: none; }
 .ana-ov .alt .sf.sf, .ana-ov .alt .rg.rg { stroke-dasharray: none; }
@@ -112,13 +127,12 @@
 }
 @media (max-width: 860px) {
   .ana-gauge { display: none; }
-  .ana-bar { display: block; border-radius: 2px; }
   .puzzle-page.ana-on .mscroll { height: 180px; }
 }
-@media (max-width: 380px) { .ana-h .vd { font-size: 15px; width: 112px; } }
+@media (max-width: 380px) { .ana-h .vd { font-size: 15px; } .ana-h .ana-vd { width: 112px; } }
 @media (max-width: 860px) and (min-height: 561px) {
-  .puzzle-page.ana-on .moves .dock.ana-dock { gap: 4px; padding-top: 8px; border-top: 0; }
-  .ana-dock .ana-bar { position: absolute; left: 0; right: 0; top: 0; border-radius: 0; }
+  .puzzle-page.ana-on .moves .dock.ana-dock { gap: 4px; padding-top: 22px; border-top: 0; }
+  .ana-dock .ana-bar { position: absolute; left: 0; right: 0; top: 0; margin: 0; height: 18px; border-radius: 0; box-shadow: none; }
   .puzzle-page.ana-on .ana-res { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; grid-template-rows: 20px 18px; gap: 0 10px; align-items: center; height: 38px; }
   .ana-head { display: contents; }
   .ana-res .icon { grid-row: 1 / 3; }
@@ -129,6 +143,7 @@
   .ana-res button { grid-column: 3; grid-row: 1 / 3; }
   .puzzle-page.ana-on .moves .dock .eng-slot { height: 65px; }
   .eng.ana.ana.docked { margin: 0; }
+  .eng.ana.docked .ana-rows { border-bottom: 0; }
   .eng.ana.docked .ana-row.ln { padding: 0; }
   .eng.ana.docked .ana-row .chip { width: 66px; }
   .eng.ana.docked .ana-row.ln.sel::before { left: -12px; }
@@ -144,9 +159,9 @@
   .ana-strip .mv.cur.cur { background: var(--btn); color: #fff; }
   .ana-strip .mv[data-v]::after { content: none; }
   .puzzle-page.ana-on .moves .ana-tape .ana-back { width: 72px; margin: 0; font-size: 12px; text-align: right; }
-  .puzzle-page.ana-on .moves .dock .nav { grid-template-columns: repeat(4, 1fr) 44px 44px; gap: 6px; }
+  .puzzle-page.ana-on .moves .dock .nav { grid-template-columns: repeat(4, 1fr) 44px 60px; gap: 6px; }
   .puzzle-page.ana-on .moves .dock .nav .ana-sw { width: auto; margin: 0; border: 1px solid var(--line); background: var(--bg3); border-radius: var(--r-ctl); }
-  .puzzle-page.ana-on .moves .dock .nav .thr-t { height: 40px; border-radius: var(--r-ctl); background: var(--bg3); font-size: 17px; }
+  .puzzle-page.ana-on .moves .dock .nav .thr-t { width: auto; height: 40px; padding: 0; border-radius: var(--r-ctl); background: var(--bg3); font-size: 11.5px; letter-spacing: 0; }
   .puzzle-page.ana-on .moves .dock .nav .thr-t[aria-pressed="true"] { background: rgba(236, 122, 116, .2); }
   .ana-peek { width: 168px; }
 }

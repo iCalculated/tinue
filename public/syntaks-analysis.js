@@ -1,4 +1,4 @@
-// Syntaks in this browser for the analysis view (the beta's: analysis-view.js): several lines, live, one search at a time.
+// Syntaks in this browser for the analysis view (analysis-view.js): several lines, live, one search at a time.
 // The engine (the file play-on uses, through the browser's cache) is fetched and compiled once; syntaks/analysis-worker.js
 // runs it in a worker of its own. Play-on's worker (syntaks.js) is not touched.
 //

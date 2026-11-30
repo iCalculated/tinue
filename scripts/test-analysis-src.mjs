@@ -269,7 +269,7 @@ await test('the panel\'s boxes are fixed sizes, and every rule is the view\'s ow
   const ana = readFileSync(new URL('../public/analysis.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(ana, /\.ana-h \{[^}]* height: 44px; \}/);
   assert.match(ana, /\.eng\.ana \.ana-row\.ln \{[^}]* height: 32px; min-height: 0;/);
-  assert.match(ana, /\.eng\.ana \.ana-thr\.threat \{ height: 22px;/);
+  assert.match(ana, /\.ana-thr\.threat \{[^}]* height: 22px; margin: -22px 0 0;/);
   assert.match(ana, /\.puzzle-page\.ana-on \.ana-res \{[^}]* height: 38px; \}/);
   assert.match(ana, /\.thr-t\[aria-pressed="true"\] \{ color: var\(--bad\)/);
   assert.doesNotMatch(ana, /\.row\b/, 'no rule for production\'s row');
@@ -277,12 +277,12 @@ await test('the panel\'s boxes are fixed sizes, and every rule is the view\'s ow
   for (const part of ana.matchAll(/(?:^|[{}])\s*([^@{}]+?)\s*(?=\{)/g)) for (const sel of part[1].split(',')) if (!/^(from|to|\d+%)$/.test(sel.trim())) assert.match(sel.trim(), /^(\.eng\.ana|\.ana-|\.puzzle-page\.ana-on)/, 'the view\'s own: ' + sel);
   const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
   assert.doesNotMatch(css, /\.chip\b|\.lns\b|\.ana-/, 'the view\'s rules are analysis.css\'s alone');
-  assert.match(app, /\nif \(ANALYSIS\) document\.head\.append\([^\n]*'\.\/analysis\.css'/);
+  assert.match(app, /\nconst anaCss = \(\) => [^\n]*document\.head\.append\([^\n]*'\.\/analysis\.css' \+ new URL\(import\.meta\.url\)\.search/);
 });
 
-await test('the analysis view off (window.TINUE_ANALYSIS false, the production build): production\'s engine row, nothing more', () => {
-  // fail closed: on only where config.js says true (development, the beta build). A config.js without the line, such
-  // as production's before this release (a browser may still hold it, cached, beside the new app.js), means off.
+await test('the analysis view off (window.TINUE_ANALYSIS false): the one engine row, nothing more', () => {
+  // fail closed: on only where config.js says true (development, the static build). A config.js without the line (a browser may still hold an
+  // old one, cached, beside the new app.js) means off.
   const decl = app.match(/^const ANALYSIS = ([^\n]*);$/m);
   assert.ok(decl, 'const ANALYSIS in app.js');
   const on = (cfg) => new Function('window', `return (${decl[1]});`)(cfg);
@@ -292,7 +292,12 @@ await test('the analysis view off (window.TINUE_ANALYSIS false, the production b
   assert.equal(on({ TINUE_ANALYSIS: true }), true);
   // the view's module is asked for only with the flag; without it (or if it can't be fetched) ana is null, and every hand-off
   // in app.js is behind it
-  assert.match(code(app), /\nlet ana = null;\nconst anaReady = ANALYSIS \? import\('\.\/analysis-view\.js'\)\.then\([\s\S]*?\}, \(e\) => console\.warn\(e\)\) : null;/);
+  assert.match(code(app), /\nlet ana = null, anaReady = null;\n[\s\S]*?\nconst loadAna = \(\) => anaReady \|\|= Promise\.all\(\[import\('\.\/analysis-view\.js'\), anaCss\(\)\]\)\.then\([\s\S]*?\}\)\.catch\(\(e\) => console\.warn\(e\)\);/);
+  // asked for after the page has loaded, idle, or at the first puzzle finished; never by the page's first modules
+  assert.match(app, /\nif \(ANALYSIS\) \{\n  const soon = \(\) => \(globalThis\.requestIdleCallback \|\| setTimeout\)\(loadAna\);\n  if \(document\.readyState === 'complete'\) soon\(\); else addEventListener\('load', soon, \{ once: true \}\);\n\}/);
+  assert.equal([...code(app).matchAll(/\bloadAna\b/g)].length, 3, 'asked for nowhere else');
+  assert.match(app, /if \(ANALYSIS && !ana\) \{[^\n]*\n    const s = S, come = loadAna\(\)/);
+  assert.doesNotMatch(app, /from '\.\/(analysis-view|syntaks-analysis)\.js'/);
   assert.equal([...code(app).matchAll(/analysis-view/g)].length, 1, 'named once');
   assert.equal([...code(app).matchAll(/\bana = /g)].length, 2, 'set only there');
   for (const m of code(app).matchAll(/(.{0,12})\bana\.\w+/g)) assert.match(m[0], /(if \(ana\) (return )?|ana && |= )?ana\./);
@@ -319,8 +324,8 @@ await test('the analysis view off (window.TINUE_ANALYSIS false, the production b
   // local development: on; the static build writes it
   assert.match(readFileSync(new URL('../public/config.js', import.meta.url), 'utf8'), /^window\.TINUE_ANALYSIS = true;$/m);
   const sh = readFileSync(new URL('./build-static.sh', import.meta.url), 'utf8');
-  assert.match(sh, /^if \[ "\$\{ANALYSIS:-0\}" = 1 \]; then printf "window\.TINUE_ANALYSIS = true;\\n" >> "\$OUT\/config\.js"; else printf "window\.TINUE_ANALYSIS = false;\\n" >> "\$OUT\/config\.js"; fi$/m);
-  assert.match(readFileSync(new URL('./build-beta.sh', import.meta.url), 'utf8'), / ANALYSIS=1 SITE="\$SITE" sh scripts\/build-static\.sh/);
+  assert.match(sh, /^if \[ "\$\{ANALYSIS:-1\}" = 1 \]; then printf "window\.TINUE_ANALYSIS = true;\\n" >> "\$OUT\/config\.js"; else printf "window\.TINUE_ANALYSIS = false;\\n" >> "\$OUT\/config\.js"; fi$/m);
+  assert.doesNotMatch(readFileSync(new URL('./build-beta.sh', import.meta.url), 'utf8'), /ANALYSIS=/, 'the beta has what every build has');
 });
 
 console.log(`\nOK: ${n} analysis source tests`);

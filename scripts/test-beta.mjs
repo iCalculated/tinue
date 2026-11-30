@@ -86,7 +86,7 @@ test('a real beta build (when the engine binary is here): its own directory, mar
   assert.match(cfg, /window\.TINUE_API = 'https:\/\/api\.tinue\.me';/);
   assert.match(cfg, /window\.TINUE_STUBS = false;/);
   assert.match(cfg, /window\.TINUE_BETA = '[A-Za-z0-9@._\/ -]+';/);
-  assert.match(cfg, /^window\.TINUE_ANALYSIS = true;$/m, 'the beta has the analysis view');
+  assert.match(cfg, /^window\.TINUE_ANALYSIS = true;$/m, 'the analysis view, as in every build');
   const html = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
   assert.match(html, /<meta name="robots" content="noindex">/);
   assert.match(html, /src="app\.js\?v=\d+"/);
@@ -105,6 +105,31 @@ test('a real beta build (when the engine binary is here): its own directory, mar
   for (const l of listed) assert.ok(l.endsWith('?v=' + v) && fs.existsSync(path.join(out, l.split('?')[0])), l);
   for (const [, f] of app.matchAll(/^import .* from '\.\/([^']+)';/gm)) assert.ok(listed.includes(f + '?v=' + v), f);
   assert.ok(!listed.some((l) => /^(app|rush|sound-lab)\.js/.test(l)), 'not the page itself, nor what loads on demand');
+  fs.rmSync(site, { recursive: true });
+});
+
+test('a real production build (no puzzle pages here): the analysis view on, its files in it and stamped; ANALYSIS=0 leaves it off', () => {
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'tinue-prod-')), E = { SITE: site, TINUE_DB: '/nonexistent.db', STUBS: 'none', NAME: '', BETA: '', DOMAIN: '', TINUE_ESBUILD: 'none' };
+  const said = (a) => sh('build-static.sh', ['--dry-run'], { ...E, ...a }).stdout.match(/analysis view (on|off)/)?.[1];
+  assert.deepEqual([said({ ANALYSIS: '' }), said({ ANALYSIS: '1' }), said({ ANALYSIS: '0' })], ['on', 'on', 'off']);
+  if (!fs.existsSync(root + 'public/syntaks/syntaks.wasm')) { console.log('   (skipped: no public/syntaks/syntaks.wasm in this checkout)'); fs.rmSync(site, { recursive: true }); return; }
+  for (const [ANALYSIS, want] of [['', 'true'], ['0', 'false']]) {
+    const r = sh('build-static.sh', [], { ...E, ANALYSIS });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const out = path.join(site, 'tinue'), cfg = fs.readFileSync(path.join(out, 'config.js'), 'utf8');
+    assert.deepEqual(cfg.match(/^window\.TINUE_ANALYSIS = \w+;$/gm), [`window.TINUE_ANALYSIS = ${want};`]);
+    assert.ok(!/TINUE_BETA/.test(cfg));
+    for (const f of ['analysis-view.js', 'analysis.js', 'analysis.css', 'syntaks-analysis.js', 'syntaks/worker.js', 'syntaks/analysis-worker.js', 'syntaks/syntaks.wasm', 'syntaks/NOTICE.txt']) assert.ok(fs.statSync(path.join(out, f)).size > 100, f);
+    const read = (f) => fs.readFileSync(path.join(out, f), 'utf8'), v = JSON.parse(read('version.json')).v, html = read('index.html');
+    assert.match(read('app.js'), new RegExp(`import\\('\\./analysis-view\\.js\\?v=${v}'\\)`));
+    assert.match(read('app.js'), /'\.\/analysis\.css' \+ new URL\(import\.meta\.url\)\.search/, 'the stylesheet: app.js\'s own stamp');
+    assert.match(html, new RegExp(`src="app\\.js\\?v=${v}"`)); assert.match(html, new RegExp(`src="config\\.js\\?v=${v}"`));
+    assert.match(read('analysis-view.js'), new RegExp(`from '\\./syntaks-analysis\\.js\\?v=${v}'`));
+    assert.match(read('syntaks-analysis.js'), /'\.\/syntaks\/analysis-worker\.js' \+ v, import\.meta\.url/, 'its worker: its own stamp');
+    assert.match(read('syntaks.js'), /^const ENGINE = '[0-9a-f]{12}';/m, 'the engine: its hash');
+    assert.doesNotMatch(html, /analysis-view|syntaks-analysis|analysis\.css|analysis-worker/, 'nothing of the view before the page has loaded');
+    assert.match(html, /Syntaks<\/a> by Ciekce and&nbsp;contributors \(<a[^>]*>cnet023<\/a> by&nbsp;chef/, 'the credit');
+  }
   fs.rmSync(site, { recursive: true });
 });
 

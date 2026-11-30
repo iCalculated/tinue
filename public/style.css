@@ -267,7 +267,7 @@ button.tag:hover, button.tag[aria-expanded="true"] { border-color: var(--accent)
 .mtable .branch .num { color: var(--muted); margin: 0 2px 0 4px; }
 @media (max-width: 860px) { .mscroll { height: 150px; } }
 
-/* the engine's lines (app.js engineMarkup): production's one row (.eng.row below: the chance bar, who's better, the
+/* the engine's lines (app.js engineMarkup): the one row with the analysis view off (.eng.row below: the chance bar, who's better, the
    source, the moves) and what the analysis view's panel shares with it; the rest of that panel, its held height and its
    chips included, is analysis.css's. */
 .moves .eng { display: flex; flex-direction: column; gap: 2px; margin: -4px 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
@@ -290,7 +290,7 @@ button.tag:hover, button.tag[aria-expanded="true"] { border-color: var(--accent)
 .moves .eng .tag.yours { color: #e8a25c; } /* an orange near board.css --yours (the board's lighter shade), for text: 7:1 on panels */
 .moves .threat { margin: 4px 0 0; height: 17px; font: var(--fs-xs)/1.4 "Noto Sans", -apple-system, sans-serif; color: var(--bad); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* one line: its title has it all */
 @media (prefers-reduced-motion: reduce) { .moves .eng .bar i { transition: none; } }
-/* The analysis view off (app.js ANALYSIS, the production build): production's one engine row as it was before the view,
+/* The analysis view off (app.js ANALYSIS; a build with ANALYSIS=0): the one engine row as it was before the view,
    bar and who's better, the source, then line 1's moves on their own row. */
 .moves .eng.row { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding-bottom: 10px; min-height: 30px; }
 .moves .eng.row .src { order: 2; margin-left: auto; align-self: center; }
@@ -389,7 +389,7 @@ table.t.hist tr.day th { background: var(--bg3); color: var(--fg); padding: 5px 
   .moves .dock .chips, .moves .dock .eng-b { display: flex; align-items: center; gap: 6px; height: 32px; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
   .moves .dock .chips::-webkit-scrollbar, .moves .dock .eng-b::-webkit-scrollbar { display: none; }
   .moves .dock .eng-b .pvline { flex: 1 1 auto; }
-  /* the analysis view off: production's dock row (its height held before the engine's first line) */
+  /* the analysis view off: its dock row (its height held before the engine's first line) */
   .moves .dock .eng-slot.row { height: auto; min-height: 67px; overflow: visible; }
   .moves .dock .eng.row { padding: 6px 0 0; gap: 6px 8px; }
   .moves .dock .eng.row .pvline { flex-wrap: nowrap; overflow-x: auto; }

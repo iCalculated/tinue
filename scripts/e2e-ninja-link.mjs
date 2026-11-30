@@ -1,13 +1,13 @@
 // The ↗ that opens the puzzle in PTN Ninja (Sasha, 2026-11-22: "the open in ptn ninja button on the solution screen"),
 // end to end: the real server (server/server.js) on a new database with two fixture puzzles, and the real page in
-// headless Chrome, in the production build (window.TINUE_ANALYSIS held at false) and the beta's (local config.js: true),
+// headless Chrome, with the analysis view off (window.TINUE_ANALYSIS held at false) and on (local config.js: true, as every build),
 // on PTN Ninja's board, the only one (a local stand-in, scripts/ninja-standin.html, in place of https://ptn.ninja; the
-// production rounds open the page with ?board=tinue, which is ignored).
+// rounds with it off open the page with ?board=tinue, which is ignored).
 // The ↗ is never in the page while the puzzle is on (it carries the solution): not while solving, not after a wrong
-// move; once it is over (solved, missed then solved, the solution shown) there is one ↗ by the step buttons (the beta
+// move; once it is over (solved, missed then solved, the solution shown) there is one ↗ by the step buttons (the view
 // also has the info row's "PTN Ninja ↗"), at 1280x800 and in the phone's dock at 390x844. Its address is decoded and
-// replayed: the puzzle's position, the line shown, the ply shown (◀ and ▶ move it). Production loads nothing else of
-// the analysis view (no analysis.css, no candidate chips, no info-row link).
+// replayed: the puzzle's position, the line shown, the ply shown (◀ and ▶ move it). Off, nothing else of
+// the analysis view loads (no analysis.css, no candidate chips, no info-row link).
 // With E2E_REAL=1, a last phase on the real https://ptn.ninja (a few cold loads, seconds apart): tinue classic picked
 // on the Settings page goes to the embedded board as SET_UI with its theme object and is drawn (the board's light
 // squares sampled from a screenshot: #f0d9b5), and the ↗'s address opened on ptn.ninja shows the puzzle by its name.
@@ -144,7 +144,7 @@ await cdp('Runtime.enable'); await cdp('Page.enable');
 await cdp('Fetch.enable', PATTERNS);
 await cdp('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
 let prodScript = null;
-const production = async (on) => {
+const viewOff = async (on) => {
   if (on && !prodScript) prodScript = (await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(window, 'TINUE_ANALYSIS', { get: () => false, set() {}, configurable: false });` })).identifier;
   else if (!on && prodScript) { await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: prodScript }); prodScript = null; }
 };
@@ -217,7 +217,7 @@ async function checkHref(where) {
   if (st.hist.length && plies >= st.hist.length) { const g = new Game(6); for (const mv of st.hist) g.play(mv); assert.equal(g.toTPS().split(' ')[0], st.tps.split(' ')[0], where + ': the history reaches the puzzle'); }
   return { href, plies };
 }
-// After the puzzle: exactly the ↗ by the step buttons in production (the beta adds the info row's link)
+// After the puzzle: exactly the ↗ by the step buttons with the view off (on, it adds the info row's link)
 async function after(where, prod, phone = false) {
   await until(`${S}.status === 'solved' && !${S}.busy`, where + ': over');
   await sleep(600);
@@ -250,8 +250,8 @@ async function after(where, prod, phone = false) {
 const ROUNDS = [];
 try {
   for (const prod of [true, false]) for (const brd of ['ninja']) {
-    const cfg = (prod ? 'production, ?board=tinue' : 'beta') + ', PTN Ninja’s board';
-    await production(prod);
+    const cfg = (prod ? 'view off, ?board=tinue' : 'view on') + ', PTN Ninja’s board';
+    await viewOff(prod);
     const q = prod ? '/?board=tinue' : '/';
     for (const [w, h, phone] of [[1280, 800, false], [390, 844, true]]) {
       await size(w, h, phone);
@@ -300,7 +300,7 @@ try {
     step(cfg + ': no link while solving or after a wrong move; after solved, missed and Solution one ↗ by the step buttons (dock on the phone)' + (prod ? '' : ' and the info row\'s') + ', its PTN replayed to the position at the ply shown (and with a game\'s history: the whole game, the ply counted from its start)');
   }
   // the Settings page's theme list (opened out as a list box for the picture: a dropdown's own popup isn't in a screenshot)
-  await production(true);
+  await viewOff(true);
   for (const [w, h, phone] of [[1280, 800, false], [390, 844, true]]) {
     await size(w, h, phone);
     await load('/#/settings');
@@ -314,7 +314,7 @@ try {
 
   if (REAL) {
     real = true;
-    await production(true);
+    await viewOff(true);
     await cdp('Network.enable'); await cdp('Network.setCacheDisabled', { cacheDisabled: false });
     // tinue classic chosen on the Settings page: SET_UI with its theme object, drawn on the embedded board
     await load('/#/puzzle/thr19', { size: '6' });

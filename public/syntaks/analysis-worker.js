@@ -1,4 +1,4 @@
-// Syntaks for the analysis view (public/syntaks-analysis.js, the beta's): its own worker and its own instance, so play-on's
+// Syntaks for the analysis view (public/syntaks-analysis.js): its own worker and its own instance, so play-on's
 // is never touched. The engine's host (the WASI shim, the TEI call) is worker.js's, whose messages this replaces.
 //
 //   → { type: 'init', module }                             ← { type: 'ready' } | { type: 'error', error }

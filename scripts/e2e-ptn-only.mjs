@@ -126,9 +126,9 @@ const key = async (k, code, vk) => { for (const type of ['keyDown', 'keyUp']) aw
 await cdp('Runtime.enable'); await cdp('Page.enable'); await cdp('Network.enable');
 await cdp('Fetch.enable', { patterns: [STANDIN_PATTERN, { urlPattern: `${BASE}/app.js*`, requestStage: 'Response' }, { urlPattern: `${BASE}/*`, resourceType: 'Document' }] });
 await size(1280, 800);
-// The production build: config.js's TINUE_ANALYSIS held at false
+// The analysis view off: config.js's TINUE_ANALYSIS held at false
 let prodScript = null;
-const production = async (on) => {
+const viewOff = async (on) => {
   if (on && !prodScript) prodScript = (await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(window, 'TINUE_ANALYSIS', { get: () => false, set() {}, configurable: false });` })).identifier;
   if (!on && prodScript) { await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: prodScript }); prodScript = null; }
 };
@@ -175,7 +175,7 @@ async function solve() {
 
 try {
   // ---------- board: every old value of the Board setting gets PTN Ninja ----------
-  await production(true);
+  await viewOff(true);
   for (const [at, ls, what] of [['/#/puzzle/thr19', {}, 'first visit, nothing stored'], ['/#/puzzle/thr19', { prefs: { size: '6', board: 'tinue' } }, "prefs.board 'tinue'"],
     ['/#/puzzle/thr19', { prefs: { size: '6', board: 'ninja' } }, "prefs.board 'ninja'"], ['/#/puzzle/thr19', { prefs: { size: '6', board: 42 } }, 'prefs.board junk'],
     ['/?board=tinue#/puzzle/thr19', {}, '?board=tinue'], ['/?board=whatever#/puzzle/thr19', { prefs: { board: 'ninja' } }, '?board=whatever'], ['/?board=ninja#/puzzle/thr19', { prefs: { board: 'tinue' } }, '?board=ninja over prefs tinue']]) {
@@ -211,8 +211,8 @@ try {
   assert.deepEqual(r.out, [MSG, MSG, MSG], 'the dev page'); assert.equal(r.kids, 0); assert.equal(r.kit, 'function');
   const built = [];
   if (SITE) {
-    for (const [name, analysis] of [['tinue', false], ['tinue-beta', true]]) {
-      await production(false);
+    for (const [name, analysis] of [['tinue', true], ['tinue-beta', true]]) {
+      await viewOff(false);
       const t0 = await load('/#/puzzle/thr19', {}, `http://127.0.0.1:${SP}/${name}`);
       await until(`document.readyState === 'complete' && !!document.querySelector('#board iframe')`, name + ': the page');
       assert.equal(await ev('window.TINUE_ANALYSIS === true'), analysis, name + ': its config');
@@ -224,7 +224,7 @@ try {
       assert.deepEqual(r.out, [MSG, MSG, MSG], name + ': new Board() throws'); assert.equal(r.kids, 0);
       built.push(`${name} (analysis ${analysis}, playable at ${ms} ms)`);
     }
-    await production(true);
+    await viewOff(true);
   } else console.log('-- no SITE: the built pages are not checked');
   step('new Board() throws "' + MSG + '" at once on the dev page' + (built.length ? ' and the built ' + built.join(', ') : '') + '; buildPTN still importable');
 
@@ -362,7 +362,7 @@ try {
   // ---------- pictures on the real embed ----------
   if (REAL && SHOTS) {
     mode = 'real';
-    await production(true);
+    await viewOff(true);
     for (const [w, h, phone, tag] of [[1280, 800, false, '1280'], [390, 844, true, '390']]) {
       await size(w, h, phone);
       await sleep(2500);

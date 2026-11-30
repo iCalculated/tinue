@@ -546,24 +546,27 @@ function refreshNinja() {
   if (href) for (const a of document.querySelectorAll('a[data-ninja]')) if (a.href !== href) a.href = href;
 }
 
-// The analysis view (window.TINUE_ANALYSIS, config.js as scripts/build-static.sh writes it: on in the beta build, off in
-// the production build, on in local development). Off, the page after a puzzle is production's as it was before the
-// analysis view (main, 2026-11-21): one engine row, line 1 only (its chance bar, who's better, its moves, the source),
+// The analysis view (window.TINUE_ANALYSIS, config.js as scripts/build-static.sh writes it: on, unless built with
+// ANALYSIS=0). Off, the page after a puzzle is as it was before the analysis view (main, 2026-11-21): one engine row, line 1 only (its chance bar, who's better, its moves, the source),
 // from the same engines and the same one request per position; no further lines, no candidate chips or candidate
 // searches, no tactics facts (threats, pinned moves), nothing marked on the board.
-// On only where config.js says true (fail closed): a config.js without the line, such as production's before this
-// release, still cached beside the new app.js, gets production's page.
+// On only where config.js says true (fail closed): a config.js without the line, such as one still cached beside the
+// new app.js, gets that page.
 const ANALYSIS = window.TINUE_ANALYSIS === true;
-// The analysis view's own stylesheet (public/analysis.css), loaded only with the view on, over style.css, which
-// holds what it shares with production's row. Stamped as this module is (build-static.sh's ?v=), so a beta release never mixes them.
-if (ANALYSIS) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: new URL('./analysis.css' + new URL(import.meta.url).search, import.meta.url).href }));
-// The view itself (analysis-view.js) is fetched only with the flag on; until it is here, or if it can't be, ana is null and
-// the page is production's.
-let ana = null;
-const anaReady = ANALYSIS ? import('./analysis-view.js').then((m) => {
+// The view (analysis-view.js) and its own stylesheet (analysis.css, over style.css, which holds what it shares with the one
+// row) are fetched only with the flag on, and not before the page and its board have loaded (a puzzle finished sooner asks
+// at once); no engine with them. Both stamped as this module is (build-static.sh's ?v=), so a release never mixes them.
+// Until they are here, or if they can't be, ana is null and the page is as with the view off.
+let ana = null, anaReady = null;
+const anaCss = () => new Promise((ok, no) => document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: new URL('./analysis.css' + new URL(import.meta.url).search, import.meta.url).href, onload: ok, onerror: () => no(new Error('analysis.css')) })));
+const loadAna = () => anaReady ||= Promise.all([import('./analysis-view.js'), anaCss()]).then(([m]) => {
   ana = m.createAnalysis({ S: () => S, board, engine, tiltak, serverAnalyze, API, SRC, store, finePointer, pend: () => pend, shownLine, officialLine, gameAt, enginePos, fromEngine, treePlies, whiteChance,
     colorName, esc, showLine, viewPly, afterExplore, navTo, listRows, fitDock, justLocked: () => justViewed() || justEnded(), loadNext, refreshNinja, playPV, overText: () => overNote(shownOver()).split('. ')[0] });
-}, (e) => console.warn(e)) : null;
+}).catch((e) => console.warn(e));
+if (ANALYSIS) {
+  const soon = () => (globalThis.requestIdleCallback || setTimeout)(loadAna);
+  if (document.readyState === 'complete') soon(); else addEventListener('load', soon, { once: true });
+}
 // After the puzzle, the engine's best line for the position on the board (line 1: public/analysis.js's line model, from the
 // mover's side): 6×6 from Syntaks on the server; 4×4/5×5 from Tiltak in the browser, streamed; boards neither engine plays, and 6×6 when the server can't answer: the solver's forced-win line (never Tiltak on 6×6, Sasha 2026-11-21: "we
 // shouldn't have any tiltak analysis in 6x6"; tiltak.js supports). The analysis view asks them itself (analysis-view.js).
@@ -1538,8 +1541,8 @@ function slowSolve(canon, tMove, node) {
 
 // After the puzzle the board is free: play any legal move, for either side, from any position.
 async function openExploration() {
-  if (anaReady && !ana) { // (the view still on its way: production's row meanwhile, if it takes long)
-    const s = S, come = anaReady.then(() => true);
+  if (ANALYSIS && !ana) { // (the view still on its way: the one row meanwhile, if it takes long)
+    const s = S, come = loadAna().then(() => true);
     if (!(await Promise.race([come, new Promise((r) => setTimeout(r, 1500, false))]))) come.then(() => { if (ana && S === s && s.status === 'solved') { ana.opened(); renderAll(); runEngine(); } });
     if (S !== s) return;
   }
@@ -1717,7 +1720,7 @@ const PLACEHOLDER = {
   p: { id: '', size: 5, themes: [], meta: {}, komi: 0, tps: 'x5/x5/x5/x5/x5 1 1', rating: 0, attempts: 0 },
 };
 
-// The engine's source, as a link (production's row; the analysis view's header)
+// The engine's source, as a link (the one row's; the analysis view's header)
 const SRC = {
   syntaks: (t) => `<a class="src" href="https://github.com/Ciekce/syntaks" target="_blank" rel="noopener" title="Evaluation by Syntaks, a 6×6 engine by Ciekce and contributors, running on the puzzle server${t}">Syntaks</a>`,
   tiltak: (t) => `<a class="src" href="https://github.com/MortenLohne/tiltak" target="_blank" rel="noopener" title="Evaluation by Tiltak, running in your browser${t}">Tiltak</a>`,
@@ -1726,7 +1729,7 @@ const SRC = {
 // White's chance for the bar (null: no evaluation to show)
 const whiteChance = (ev, mover) => ev.kind === 'prob' ? (mover === 1 ? ev.p : 1 - ev.p)
   : ev.kind === 'win' ? +(mover === 1) : ev.kind === 'loss' ? +(mover !== 1) : null;
-// Production's engine row, one compact line at the top of the
+// The engine row with the analysis view off (or not here yet), one compact line at the top of the
 // panel: line 1's chance bar and who's better, the source, then line 1's moves as buttons (click to play it).
 function engineRow() {
   if (!S || S.status !== 'solved' || !(S.eng || S.eval)) return '';

@@ -2,7 +2,7 @@
 // (engine.js noWinText) and the legal prefix of an engine line the panel plays (playon.js legalPrefix).
 //   node scripts/test-analysis.mjs
 import assert from 'node:assert/strict';
-import { THREAT_R, THREAT_ON, ALT_IN, ninjaUrl, solverLines, fromSyntaks, fromTiltak, fromChild, endLine, quickLine, evalLabel, mergeLines, pickCandidates, pinnedAt, moveShape, dispPoint, shapesSvg, threatGroups, chipLabel, numberedPV, ptnParts,
+import { THREAT_R, THREAT_ON, ALT_IN, ninjaUrl, solverLines, fromSyntaks, fromTiltak, fromChild, endLine, quickLine, evalLabel, mergeLines, pickCandidates, pinnedAt, moveShape, dispPoint, shapesSvg, threatGroups, chipLabel, shares, numberedPV, ptnParts,
   fitRows, childLine, parentLine, betterEntry, roadThreats, arrowsFor, boardPlace, triesTree } from '../public/analysis.js';
 import { frameBox } from '../public/ninja-look.js';
 import { Game, winningMoves } from '../shared/tak.js';
@@ -268,7 +268,7 @@ test('endLine: a move that ends the game: wins in 1, "loses at once", or a draw'
   assert.deepEqual([l.move, l.pv, l.ev], ['2b3>', ['2b3>'], { kind: 'loss', n: 0, proven: true }]);
   assert.equal(evalLabel(l.ev), 'loses at once');
   assert.equal(evalLabel({ kind: 'loss', n: 2, proven: false }), 'loses in 2');
-  assert.deepEqual(endLine('a1', { winner: 0, kind: 'flat' }, W).ev, { kind: 'prob', p: 0.5 });
+  assert.deepEqual(endLine('a1', { winner: 0, kind: 'flat' }, W).ev, { kind: 'prob', p: 0.5, wdl: [0, 1000, 0], exact: true });
 });
 test('mergeLines: a win by a flat and by the capstone on one square is one line (f2 beside Cf2)', () => {
   const g = Game.fromTPS('1,1,1,1,x/x5/2,2,x3/x5/x5 1 6', 0), sol = solverLines(g);
@@ -465,6 +465,57 @@ test('chipLabel: every number spoken for the side ahead, in its colour (never "1
   assert.deepEqual(chipLabel({ kind: 'loss', n: 0, proven: true }, W), { text: 'wins', side: B });
   assert.deepEqual(chipLabel({ kind: 'nowin', n: 2 }, W), { text: 'no win ≤2', side: 0 });
   assert.deepEqual(chipLabel({ kind: 'pending' }, W), { text: '…', side: 0 });
+});
+test('shares: whole percents that add up to 100, White\'s first, whoever is to move', () => {
+  const pr = (wdl, p = (wdl[0] + wdl[1] / 2) / 1000) => ({ kind: 'prob', p, wdl });
+  assert.deepEqual(shares(pr([624, 61, 315]), W).pct, ['62%', '6%', '32%']);
+  assert.deepEqual(shares(pr([315, 61, 624]), B).pct, ['62%', '6%', '32%'], 'the mover\'s view turned');
+  assert.equal(shares(pr([315, 61, 624]), B).words, 'White wins 62%, draw 6%, Black wins 32%');
+  assert.deepEqual(shares(pr([333, 333, 334]), W).pct, ['33%', '33%', '34%']);
+  assert.deepEqual(shares(pr([335, 335, 330]), W).pct, ['34%', '33%', '33%'], 'the largest remainders round up');
+  for (let a = 0; a <= 1000; a += 7) for (let b = 0; a + b <= 1000; b += 11) {
+    const r = shares(pr([a, b, 1000 - a - b]), W), n = r.pct.map((t) => (t === '<1%' ? 0 : t === '>99%' ? 100 : parseInt(t)));
+    assert.equal(n.reduce((x, y) => x + y), 100, [a, b].join());
+    assert.ok(!r.pct.includes('0%') && !r.pct.includes('100%'), 'an estimate never says it is certain');
+    [a, b, 1000 - a - b].forEach((v, i) => assert.ok(Math.abs(n[i] - v / 10) < 1, 'within a point'));
+    assert.ok(Math.abs(r.parts[0] + r.parts[1] + r.parts[2] - 1) < 1e-9);
+  }
+  assert.deepEqual(shares(pr([998, 1, 1]), W).pct, ['>99%', '<1%', '<1%']);
+  assert.equal(shares(pr([998, 1, 1]), B).words, 'White wins under 1%, draw under 1%, Black wins over 99%');
+  assert.deepEqual(shares(pr([1000, 0, 0]), W).pct, ['>99%', '<1%', '<1%'], 'nothing is proven');
+  assert.deepEqual(shares(pr([500, 0, 501]), W).pct.length, 3, 'a sum of 1001 too');
+});
+test('shares: no draws where the engine gives none; a win found fills it; a drawn game is all draw', () => {
+  assert.deepEqual(shares({ kind: 'prob', p: 0.25 }, B), { parts: [0.75, null, 0.25], pct: ['75%', null, '25%'], words: 'White 75%, Black 25%' });
+  assert.deepEqual(shares({ kind: 'prob', p: 1 }, W).pct, ['>99%', null, '<1%']);
+  for (const wdl of [null, undefined, [], [1, 2], [NaN, 0, 0], [-1, 0, 1001], [0, 0, 0]]) assert.equal(shares({ kind: 'prob', p: 0.5, wdl }, W).pct[1], null);
+  assert.deepEqual(shares({ kind: 'win', n: 3, proven: true }, B), { parts: [0, 0, 1], pct: null, words: 'Black wins in 3' });
+  assert.deepEqual(shares({ kind: 'loss', n: 0, proven: true }, B), { parts: [1, 0, 0], pct: null, words: 'White wins' });
+  assert.deepEqual(shares(endLine('a1', { winner: 0, kind: 'flat' }, W).ev, W), { parts: [0, 1, 0], pct: null, words: 'Draw' });
+  for (const ev of [null, { kind: 'pending' }, { kind: 'nowin', n: 2 }]) assert.equal(shares(ev, W), null);
+});
+test('a line carries the engine\'s win, draw and loss from the mover, through a child, a step on and a step back; a mate and Tiltak have none', () => {
+  const w = { pv: ['a1', 'b1'], winProb: 0.655, wdl: [624, 62, 314] };
+  assert.deepEqual(fromSyntaks(w, W).ev.wdl, [624, 62, 314]); assert.deepEqual(fromSyntaks(w, B).ev.wdl, [314, 62, 624]);
+  assert.deepEqual(fromChild({ engine: 'syntaks', ...w }, 'c1', B).ev.wdl, [314, 62, 624]);
+  assert.deepEqual(shares(fromSyntaks(w, W).ev, W), shares(fromSyntaks(w, B).ev, B));
+  assert.deepEqual(fromSyntaks({ ...w, mate: 2, winProb: 1, wdl: [1000, 0, 0] }, W).ev, { kind: 'win', n: 2, proven: false });
+  assert.equal('wdl' in fromTiltak({ pv: ['a1'], winProb: 0.6, wdl: null }, W).ev, false);
+  assert.equal('wdl' in fromSyntaks({ pv: ['a1'], winProb: 0.6 }, W).ev, false);
+  const l = fromSyntaks(w, W), c = childLine(l);
+  assert.deepEqual(c.ev.wdl, [314, 62, 624]); assert.deepEqual(parentLine(c, 'a1').ev.wdl, [624, 62, 314]);
+  assert.deepEqual(shares(c.ev, B), shares(l.ev, W), 'the same shares a step on');
+});
+test('chipLabel with draws known: the wins of the side ahead, the number the bar has; the draw where it is likeliest; never 100%', () => {
+  const pr = (wdl) => ({ kind: 'prob', p: (wdl[0] + wdl[1] / 2) / 1000, wdl });
+  assert.deepEqual(chipLabel(pr([624, 61, 315]), W), { text: '62%', side: W });
+  assert.deepEqual(chipLabel(pr([315, 61, 624]), W), { text: '62%', side: B });
+  assert.deepEqual(chipLabel(pr([624, 61, 315]), B), { text: '62%', side: B });
+  assert.deepEqual(chipLabel(pr([470, 60, 470]), W), { text: 'even', side: 0 });
+  assert.deepEqual(chipLabel(pr([250, 700, 50]), W), { text: 'draw 70%', side: 0 });
+  assert.deepEqual(chipLabel(pr([999, 1, 0]), W), { text: '>99%', side: W });
+  assert.deepEqual(chipLabel({ kind: 'prob', p: 1 }, W), { text: '>99%', side: W });
+  assert.deepEqual(chipLabel({ kind: 'prob', p: 0.5, wdl: [0, 1000, 0], exact: true }, W), { text: 'draw', side: 0 });
 });
 test('numberedPV / ptnParts: the move list\'s numbers; a spread\'s parts', () => {
   assert.deepEqual(numberedPV(['4b2>1111', 'e1>', '2c2<11'], 48).map((x) => x.num + x.ptn), ['25.4b2>1111', 'e1>', '26.2c2<11']);

@@ -1,5 +1,5 @@
-// The analysis after a puzzle (the beta's; app.js ANALYSIS fetches this module only then): the engines' lines, a gauge beside
-// the board, arrows over it, your own lines in the move list, and the keys. Two halves: what is asked of the engines, and
+// The analysis after a puzzle (app.js ANALYSIS fetches this module only then): the engines' lines, the chances (White, draw,
+// Black) in a bar and a gauge beside the board, arrows over it, your own lines in the move list, and the keys. Two halves: what is asked of the engines, and
 // when (positions, the cache, the searches), which runs without a page (scripts/test-pagesym.mjs); and the drawing, a
 // skeleton built once a puzzle (mount) and after that only edited in place, so nothing moves but its contents.
 // The line model and what it says are analysis.js's. Behaviour after Lichess's and Gaelet's analysis; no code of theirs.
@@ -8,7 +8,7 @@ import { syntaksBoard } from './shared/judge.js';
 import { legalPrefix } from './playon.js';
 import { moveSquares } from './lines.js';
 import { noWinText } from './engine.js';
-import { fromSyntaks, fromTiltak, fromChild, endLine, quickLine, mergeLines, pickCandidates, pinnedAt, threatGroups, chipLabel, numberedPV, ptnParts,
+import { fromSyntaks, fromTiltak, fromChild, endLine, quickLine, mergeLines, pickCandidates, pinnedAt, threatGroups, chipLabel, shares, numberedPV, ptnParts,
   fitRows, childLine, parentLine, onlyLoss, betterEntry, roadThreats, arrowsFor, boardPlace, triesTree, shapesSvg, moveShape, lostLine } from './analysis.js';
 import { picture, pictureHTML } from './rush-look.js';
 import { createLocal } from './syntaks-analysis.js';
@@ -453,7 +453,7 @@ export function createAnalysis(d) {
   };
   const hide = (el, h) => { if (el && el.hidden !== h) el.hidden = h; };
   const attr = (el, k, v) => { if (el && el.getAttribute(k) !== String(v)) el.setAttribute(k, v); };
-  const css = (el, k, v) => { if (el && el.style[k] !== v) el.style[k] = v; };
+  const css = (el, k, v) => { if (!el) return; if (k[0] !== '-') { if (el.style[k] !== v) el.style[k] = v; } else if (el.style.getPropertyValue(k) !== v) el.style.setProperty(k, v); };
   const cls = (el, c) => { if (el && el.className !== c) el.className = c; };
   const mvHtml = (ptn) => ptnParts(ptn).map((x) => x.c === 'q' ? esc(x.t) : `<i class="${x.c}">${esc(x.t)}</i>`).join('');
   const STEPS = '<button data-step="first" title="Start" aria-label="Start">⏮</button><button data-step="prev" title="Back (←)" aria-label="Back">◀</button><button data-step="next" title="Forward (→)" aria-label="Forward">▶</button><button data-step="last" title="Current position" aria-label="Current position">⏭</button>';
@@ -469,30 +469,30 @@ export function createAnalysis(d) {
       const focus = mv.contains(document.activeElement) ? document.activeElement.dataset.step : null;
       leave();
       const rows = `<div class="ana-rows" role="group" aria-label="Engine lines">${(docked ? [0, 1] : [0, 1, 2]).map(row).join('')}</div>`;
-      const say = '<span class="ana-say" aria-live="polite"></span>', bar = '<span class="ana-bar" aria-hidden="true"><i></i></span>';
+      const say = '<span class="ana-say" aria-live="polite"></span>', bar = '<span class="ana-bar" role="img"><i class="d"></i><i class="w"></i><b class="w"></b><b class="d"></b><b class="b"></b><b class="m"></b></span>';
       const backB = '<button type="button" class="link back ana-back" data-act2="back">Back to the solution</button>';
       const list = '<div class="mscroll" role="group" aria-label="Moves"><div class="mtable"></div></div>';
       mv.innerHTML = docked
         ? `${list}<div class="dock ana-dock">${bar}<div class="dock-res ana-res"><span class="ana-head"></span><p class="ana-st"></p><button class="primary" data-act="next">Next puzzle</button></div>`
           + `<div class="eng-slot"><div class="eng ana docked">${rows}${say}</div></div><div class="ana-tape"><div class="ana-strip"></div>${backB.replace('Back to the solution', 'Solution')}</div>`
-          + `<div class="nav">${STEPS}${SWITCH}${THREATS}!</button></div></div>`
-        : `<div class="eng-slot"><div class="eng ana">${bar}<div class="ana-h">${SWITCH}<b class="vd"></b><span class="ana-src"></span>${THREATS}Threats</button><i class="ana-prog"></i></div>${rows}<p class="threat ana-thr"></p>${say}</div></div>`
-          + `${list}<div class="nav">${STEPS}<a class="navlink" data-ninja target="_blank" rel="noopener" title="Open this line in PTN Ninja" aria-label="Open this line in PTN Ninja">↗</a>${backB}</div>`;
-      const wrap = $('#board-wrap'), gauge = Object.assign(document.createElement('div'), { className: 'ana-gauge', innerHTML: '<i></i>' }), ov = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      gauge.setAttribute('role', 'img');
+          + `<div class="nav">${STEPS}${SWITCH}${THREATS}Threats</button></div></div>`
+        : `<div class="eng-slot"><div class="eng ana"><div class="ana-h">${SWITCH}<span class="ana-vd"><b class="vd"></b><small class="vds"></small></span><span class="ana-src"></span>${THREATS}Threats</button><i class="ana-prog"></i></div>${bar}${rows}${say}</div></div>`
+          + `${list}<p class="threat ana-thr"></p><div class="nav">${STEPS}<a class="navlink" data-ninja target="_blank" rel="noopener" title="Open this line in PTN Ninja" aria-label="Open this line in PTN Ninja">↗</a>${backB}</div>`;
+      const wrap = $('#board-wrap'), gauge = Object.assign(document.createElement('div'), { className: 'ana-gauge', innerHTML: '<i class="d"></i><i class="w"></i>' }), ov = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      gauge.setAttribute('aria-hidden', 'true'); // (the bar says it)
       ov.setAttribute('class', 'tb-ov ana-ov'); ov.setAttribute('aria-hidden', 'true');
       wrap.append(gauge); $('#board').append(ov);
       const q = (s) => mv.querySelector(s), all = (s) => [...mv.querySelectorAll(s)];
-      ui = { S, docked, gauge, ov, eng: q('.eng.ana'), head: q('.ana-head'), st: q('.ana-st'), vd: q('.vd'), src: q('.ana-src'), prog: q('.ana-prog'), thr: q('[data-thr]'), sw: q('.ana-sw'), thrP: q('.ana-thr'), say: q('.ana-say'),
-        bars: [gauge.firstChild, q('.ana-bar i')], back: q('.ana-back'), list: q('.mtable'), scroll: q('.mscroll'), strip: q('.ana-strip'),
+      ui = { S, docked, gauge, ov, eng: q('.eng.ana'), head: q('.ana-head'), st: q('.ana-st'), vd: q('.vd'), vds: q('.vds'), src: q('.ana-src'), prog: q('.ana-prog'), thr: q('[data-thr]'), sw: q('.ana-sw'), thrP: q('.ana-thr'), say: q('.ana-say'),
+        bar: q('.ana-bar'), fills: [gauge, q('.ana-bar')].map((el) => [...el.querySelectorAll('i')]), nums: ['w', 'd', 'b', 'm'].map((c) => q(`.ana-bar b.${c}`)), back: q('.ana-back'), list: q('.mtable'), scroll: q('.mscroll'), strip: q('.ana-strip'),
         rows: all('.ana-row').map((el) => ({ el, chip: el.querySelector('.chip'), pv: [...el.querySelectorAll('.pvm')], mn: [...el.querySelectorAll('.mn')], tag: el.querySelector('.tag'), msg: el.querySelector('.ana-msg') })) };
       $('#view-puzzle').classList.add('ana-on');
       listen();
       d.fitDock();
       const dock = q('.dock');
       if (dock && typeof ResizeObserver === 'function') { ui.ro = new ResizeObserver(() => d.fitDock()); ui.ro.observe(dock); }
-      if (typeof ResizeObserver === 'function') { ui.roB = new ResizeObserver(() => { ui.w = $('#board').clientWidth; drawArrows(); }); ui.roB.observe($('#board')); }
-      ui.w = $('#board').clientWidth;
+      if (typeof ResizeObserver === 'function') { ui.roB = new ResizeObserver(() => { if (!ui) return; ui.w = $('#board').clientWidth; ui.bw = ui.bar.clientWidth; drawArrows(); drawNums(); }); ui.roB.observe($('#board')); ui.roB.observe(ui.bar); }
+      ui.w = $('#board').clientWidth; ui.bw = ui.bar.clientWidth;
       if (focus) q(`[data-step="${focus}"]`)?.focus();
       if (cur?.s === S && !cur.over) merge();
     }
@@ -523,21 +523,27 @@ export function createAnalysis(d) {
     const s = d.SRC.syntaks?.(e.nodes ? ` (${e.nodes} nodes, ${Math.round(e.ms || 0)} ms)` : '') || '', load = local.status() === 'loading';
     return (e.where ? s.replace('running on the puzzle server', 'running in your browser') : load ? s.replace('puzzle server', 'puzzle server; its engine (about 10 MB, once) is loading to run here') : s) + (load ? ' · loading' : '');
   }
-  // The panel's words for the position: its verdict, who says so, and White's chance (p; known: no more than a guess if not)
+  // The panel's words for the position: its verdict (vd; said: for a screen reader; sub: what kind of verdict it is), who says
+  // so, White's chance (p; solid: no more than a guess if not) and the shares of White, draw and Black (sh: analysis.js shares)
   function verdict() {
     const S = d.S(), P = cur, e = S.eng || {}, l1 = S.lines[0], busy = on && (e.thinking || e.more);
-    if (P.over) return { vd: P.over.winner ? `${colorName(P.over.winner)} won` : 'Draw', p: P.over.winner ? +(P.over.winner === 1) : 0.5, solid: true, said: P.over.winner ? `${colorName(P.over.winner)} won` : 'Draw' };
-    if (!on) return { vd: 'Engine off', p: null, src: '' };
+    if (P.over) {
+      const w = P.over.winner, vd = w ? `${colorName(w)} won` : 'Draw';
+      return { vd, sub: 'game over', p: w ? +(w === 1) : 0.5, sh: { parts: [+(w === 1), +!w, +(w === 2)], pct: null, words: vd }, solid: true, said: vd };
+    }
+    if (!on) return { vd: 'Engine off', sub: '', p: null, src: '' };
     const pr = proofOf(P), ev = pr && !(pr.kind === 'win' && l1?.ev.kind === 'win' && l1.ev.n <= pr.n) ? pr : l1 && l1.ev.kind !== 'pending' && !onlyLoss(l1) ? l1.ev : entry(P.key).eng?.done ? null : entry(P.key).ev || null;
     const guess = l1?.prov || !l1, src = paced > now() ? `Syntaks in ${Math.ceil((paced - now()) / 1000)} s`
       : e.down ? `No answer <button type="button" class="link" data-retry>Retry</button>`
       : e.src === 'syntaks' ? syntaksSrc(e) + (e.depth && !(ev?.kind === 'win' || ev?.kind === 'loss') ? ` · depth ${e.depth}` : '')
       : e.src === 'solver' ? d.SRC.solver('').replace('>solver<', '>Solver<') : (d.SRC[e.src]?.(e.nodes ? ` (${e.nodes} nodes, ${Math.round(e.ms || 0)} ms)` : '') || '') + (e.depth && !(ev?.kind === 'win' || ev?.kind === 'loss') ? ` · depth ${e.depth}` : ''); // (a mate's depth says nothing)
-    if (!ev) return { vd: e.none ? (/inconclusive/i.test(e.none) ? 'No win found' : 'No forced win') : '…', p: null, src, busy };
-    const who = (me) => colorName(me ? P.mover : 3 - P.mover), p = d.whiteChance(ev, P.mover);
+    if (!ev) return { vd: e.none ? (/inconclusive/i.test(e.none) ? 'No win found' : 'No forced win') : '…', sub: '', p: null, src, busy };
+    const who = (me) => colorName(me ? P.mover : 3 - P.mover), p = d.whiteChance(ev, P.mover), sh = shares(ev, P.mover), c = chipLabel(ev, P.mover);
     const vd = ev.kind === 'win' ? `${who(true)} wins in ${ev.n}` : ev.kind === 'loss' ? `${who(false)} wins${ev.n ? ` in ${ev.n}` : ''}`
-      : ev.kind === 'nowin' ? `No forced win in ${ev.n}` : Math.abs(p - 0.5) < 0.05 ? 'Even' : `${p > 0.5 ? 'White' : 'Black'} ${Math.round(Math.max(p, 1 - p) * 100)}%`;
-    return { vd: vd + (busy && !ev.proven ? '…' : ''), said: vd, p, ev, solid: !guess || ev.proven, src, busy };
+      : ev.kind === 'nowin' ? `No forced win in ${ev.n}` : c.side ? `${colorName(c.side)} ${c.text}` : c.text[0].toUpperCase() + c.text.slice(1);
+    const human = ev.kind === 'prob' && !!ev.wdl && !ev.exact;
+    const sub = human ? 'human chances' : ev.proven || ev.exact ? 'proven' : ev.kind === 'prob' ? 'engine’s estimate' : ev.kind === 'nowin' ? '' : 'forced win';
+    return { vd: vd + (busy && !ev.proven ? '…' : ''), sub, said: ev.kind === 'prob' && sh ? sh.words : vd, p, sh, human, ev, solid: !guess || ev.proven, src, busy };
   }
   // The opponent's road threats (the solver's, exact): { moves, short, long }, or null while nothing is known
   function threats() {
@@ -553,13 +559,13 @@ export function createAnalysis(d) {
     const S = d.S();
     if (!ui || ui.S !== S || cur?.s !== S || S.evalKey !== cur.path) return;
     const v = verdict(), t = threats();
-    if (ui.vd) { text(ui.vd, v.vd); credit(ui.src, cur.over ? '' : v.src); cls(ui.prog, 'ana-prog' + (v.busy && !(paced > now()) ? ' on' : '')); }
+    if (ui.vd) { text(ui.vd, v.vd); text(ui.vds, v.sub); credit(ui.src, cur.over ? '' : v.src); cls(ui.prog, 'ana-prog' + (v.busy && !(paced > now()) ? ' on' : '')); }
     attr(ui.sw, 'aria-checked', on);
     attr(ui.thr, 'aria-pressed', !!S.thr);
     if (ui.thr.disabled !== !!cur.over) ui.thr.disabled = !!cur.over;
-    if (ui.thrP) { text(ui.thrP, t?.short || ''); attr(ui.thrP, 'title', t?.long || ''); cls(ui.thrP, 'threat ana-thr' + (t && !t.moves.length ? ' none' : '')); }
+    if (ui.thrP) { text(ui.thrP, t?.short || ''); attr(ui.thrP, 'title', t?.long || ''); cls(ui.thrP, 'threat ana-thr' + (t && !t.moves.length ? ' none' : '')); ui.list.classList.toggle('thr', !!t); }
     if (ui.st) { // (the phone's one line: what matters most)
-      const st = ui.urgent ? ui.note : t ? `<span class="${t.moves.length ? 'threat' : ''}">${esc(t.short)}</span>` : ui.note || (cur.over ? '' : !on ? 'Engine off' : v.src);
+      const st = ui.urgent ? ui.note : t ? `<span class="${t.moves.length ? 'threat' : ''}">${esc(t.short)}</span>` : ui.note || (cur.over ? '' : !on ? 'Engine off' : v.human ? (v.src || '').replace('</a>', '</a> · human chances') : v.src);
       credit(ui.st, st || ''); attr(ui.st, 'title', ui.st.textContent);
     }
     // (emptied at a new position and said a moment later, so equal words are announced again)
@@ -577,14 +583,27 @@ export function createAnalysis(d) {
   }
   let ninjaT = null;
   const ninjaSoon = () => { drop(ninjaT); ninjaT = later(d.refreshNinja, 120); };
+  // The chances, White's part first (from the bottom of the gauge, from the left of the bar): two fills each, scaled, so
+  // nothing is laid out; nothing known yet, they stay where they were, dimmed.
   function drawGauge(v) {
-    if (v.p != null) ui.p = v.p;
-    const p = ui.p ?? 0.5, place = boardPlace(board.look, cur.size), g = ui.gauge;
-    css(ui.bars[0], 'transform', `scaleY(${+p.toFixed(3)})`); css(ui.bars[1], 'transform', `scaleX(${+p.toFixed(3)})`);
-    const dim = v.p == null ? '0.45' : v.solid ? '1' : '0.6';
-    for (const b of ui.bars) { css(b, 'opacity', on || cur.over ? dim : '0'); }
+    if (v.sh) ui.sh = v.sh;
+    const [w, dr] = ui.sh?.parts || [0.5, null], place = boardPlace(board.look, cur.size), g = ui.gauge, at = [w + (dr || 0), w];
+    const dim = on || cur.over ? (!v.sh ? '0.45' : v.solid ? '1' : '0.6') : '0';
+    ui.fills.forEach((fs, k) => fs.forEach((f, i) => { css(f, 'transform', `scale${k ? 'X' : 'Y'}(${+at[i].toFixed(3)})`); css(f, 'opacity', dim); }));
     css(g, 'top', (place ? 100 * place.top * place.ratio : 0).toFixed(3) + '%'); css(g, 'height', (place ? 100 * place.ratio : 100).toFixed(3) + '%');
-    attr(g, 'aria-label', v.p == null ? 'Not evaluated' : `White’s chances: ${Math.round(v.p * 100)}%`);
+    ui.now = v.sh ? v : null; // (what the numbers say)
+    const label = !v.sh ? (on ? 'Not evaluated yet' : 'Engine off') : v.human ? `Human chances: ${v.sh.words}` : v.sh.words;
+    attr(ui.bar, 'aria-label', label); attr(ui.bar, 'title', v.human ? label + '. Syntaks’s estimate of how games between people end from here.' : label);
+    drawNums();
+  }
+  // Each part's number, where it fits (the bar's title has them all); in the dock, which has no words beside it, a win's words.
+  function drawNums() {
+    const v = ui.now, sh = v?.sh, bw = ui.bw || 300, [w, dr, b] = sh?.parts || [], pct = sh?.pct || [];
+    const put = (el, t, part, pad) => { const fits = !!t && part * bw >= t.length * 7 + pad; if (fits) text(el, t); css(el, 'visibility', fits ? 'visible' : 'hidden'); };
+    put(ui.nums[0], pct[0], w, 7); put(ui.nums[1], pct[1], dr, -1); put(ui.nums[2], pct[2], b, 7);
+    if (pct[1]) css(ui.nums[1], 'transform', `translateX(${(100 * (w + dr / 2 - 0.5)).toFixed(2)}%)`);
+    const m = ui.docked && sh && !sh.pct ? sh.words : '';
+    text(ui.nums[3], m); cls(ui.nums[3], 'm' + (b ? ' on2' : ''));
   }
   // The rows: same boxes always, S.lines as merge left it (what they show is what a click plays).
   // The keyboard's place in them: where its button goes, the row's first move, or line 1's, or Forward, and back to line 1's
@@ -604,11 +623,13 @@ export function createAnalysis(d) {
     ui.rows.forEach((r, i) => {
       const l = msgs.length ? null : S.lines[i], c = l && chipLabel(l.ev, P.mover);
       cls(r.el, 'ana-row ln' + (l ? (i === S.sel ? ' sel' : '') + (l.prov && !l.ev.proven ? ' guess' : '') : ' empty'));
-      cls(r.chip, 'chip' + (l ? ` s${c.side}${l.ev.proven ? ' pr' : ''}` : ''));
+      cls(r.chip, 'chip' + (l ? ` s${c.side}${l.ev.proven ? ' pr' : ''}${l.ev.kind === 'prob' && !l.ev.exact ? ' wd' : ''}` : ''));
       text(r.chip, l ? c.text : '');
       if (r.chip.disabled !== !l) r.chip.disabled = !l;
       hide(r.chip, !!msgs.length);
-      if (l) { attr(r.chip, 'aria-pressed', i === S.sel); attr(r.chip, 'aria-label', `${l.move}${l.tags.map((t) => TAG_WORDS[t] ? ', ' + TAG_WORDS[t] : '').join('')}: ${c.side ? colorName(c.side) + ' ' : ''}${c.text}${l.ev.proven ? ', proven' : ''}`); }
+      const sh = l && shares(l.ev, P.mover), words = !l ? '' : (sh ? sh.words : c.text) + (l.ev.proven ? ', proven' : '');
+      css(r.chip, '--w', sh?.pct ? (100 * sh.parts[0]).toFixed(1) + '%' : ''); css(r.chip, '--d', sh?.pct ? (100 * (sh.parts[0] + (sh.parts[1] || 0))).toFixed(1) + '%' : '');
+      if (l) { attr(r.chip, 'aria-pressed', i === S.sel); attr(r.chip, 'aria-label', `${l.move}${l.tags.map((t) => TAG_WORDS[t] ? ', ' + TAG_WORDS[t] : '').join('')}: ${words}`); attr(r.chip, 'title', words); }
       const pv = l ? numberedPV(l.pv.slice(0, PVS), P.g.ply) : [];
       for (let k = 0; k < PVS; k++) {
         const m = pv[k];
@@ -676,7 +697,7 @@ export function createAnalysis(d) {
     }
     // what a visited position was worth, small beside its move
     if (v.ev && v.solid && !cur.over && v.ev.kind !== 'nowin') {
-      const val = v.ev.kind === 'prob' ? String(Math.round(v.p * 100)) : '#' + v.ev.n;
+      const pc = Math.round(v.p * 100), val = v.ev.exact ? '½' : v.ev.kind === 'prob' ? (pc < 1 ? '<1' : pc > 99 ? '>99' : String(pc)) : '#' + v.ev.n;
       if ((S.vals ||= new Map()).get(cur.path) !== val) { S.vals.set(cur.path, val); for (const el of ui.els.get(cur.path) || []) el.dataset.v = val; }
     }
     if (ui.lit !== cur.path) {
@@ -689,7 +710,7 @@ export function createAnalysis(d) {
         const el = els.find((x) => box.contains(x)), a = box.getBoundingClientRect(), b = el?.getBoundingClientRect();
         if (box === ui.strip) box.scrollTo({ left: b ? box.scrollLeft + b.left - a.left - (a.width - b.width) / 2 : 0, behavior: smooth ? 'smooth' : 'instant' });
         else if (!b) box.scrollTo({ top: 0, behavior: 'instant' });
-        else if (b.top < a.top || b.bottom + 8 > a.bottom) box.scrollTo({ top: box.scrollTop + b.top - a.top - (a.height - b.height) / 2, behavior: smooth ? 'smooth' : 'instant' });
+        else if (b.top < a.top || b.bottom + 8 + (ui.thrP?.textContent ? 22 : 0) > a.bottom) box.scrollTo({ top: box.scrollTop + b.top - a.top - (a.height - b.height) / 2, behavior: smooth ? 'smooth' : 'instant' });
       }
     }
     css(ui.back, 'visibility', S.onBranch ? 'visible' : 'hidden');
@@ -744,6 +765,7 @@ export function createAnalysis(d) {
     S.thr = !S.thr;
     if (S.thr && !cur.over) facts(cur);
     draw();
+    if (S.thr && ui?.thrP) { ui.lit = null; drawList(verdict()); } // (the line covers the list's foot: the current move stays in sight)
   }
   // A click in #moves: true if it was one of ours (app.js has the steps, the moves of the solution and Next).
   function click(ev) {

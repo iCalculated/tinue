@@ -72,10 +72,21 @@ export function solverLines(g, { budget = 3e5, pinned = [] } = {}) {
 // cand?: true }. ev is from the MOVER's side (the side to move at the position shown):
 //   { kind: 'win', n, proven }   the mover wins in n of its own moves (proven: by our solver or the puzzle's line)
 //   { kind: 'loss', n, proven }  the opponent wins in n of its moves
-//   { kind: 'prob', p }          the mover's chance, 0..1 (Syntaks: practical, from human games; Tiltak: MCTS score)
+//   { kind: 'prob', p, wdl? }    the mover's chance, 0..1 (Syntaks: practical, from human games; Tiltak: MCTS score). wdl: the
+//                                mover's [win, draw, loss] per mille (Syntaks's only; p is win + half the draws). exact: the
+//                                game is drawn there, no estimate
 //   { kind: 'nowin', n }         our solver: no forced win within n moves (and nothing else known)
 //   { kind: 'pending' }          not searched yet
 const side = (x, mover) => (mover === 1 ? x : 1 - x);
+const turned = (w) => [w[2], w[1], w[0]];
+// Win, draw and loss as an engine gave them, or null: an engine without them (Tiltak) has no draws to show.
+const wdlOf = (w) => (Array.isArray(w) && w.length === 3 && w.every((x) => Number.isFinite(x) && x >= 0) && w[0] + w[1] + w[2] > 0 ? w : null);
+// A chance from White's view (winProb, wdl), read from the mover.
+const probEv = (r, mover) => {
+  if (r.winProb == null) return { kind: 'pending' };
+  const w = wdlOf(r.wdl);
+  return { kind: 'prob', p: side(r.winProb, mover), ...(w ? { wdl: mover === 1 ? w : turned(w) } : {}) };
+};
 const mateEv = (mate, mover, extra = 0) => {
   const m = mover === 1 ? mate : -mate; // > 0: the mover mates
   return m > 0 ? { kind: 'win', n: m + extra, proven: false } : { kind: 'loss', n: -m, proven: false };
@@ -85,27 +96,27 @@ const mateEv = (mate, mover, extra = 0) => {
 // mpv: its index in the answer's lines (0: line 1), which mergeLines keeps as the engine's order.
 export function fromSyntaks(l, mover, mpv = null) {
   const pv = l.pv || [];
-  const ev = l.mate ? mateEv(l.mate, mover) : l.winProb == null ? { kind: 'pending' } : { kind: 'prob', p: side(l.winProb, mover) };
+  const ev = l.mate ? mateEv(l.mate, mover) : probEv(l, mover);
   return { move: l.move ?? pv[0] ?? l.best ?? null, pv, ev, src: 'syntaks', depth: l.depth, tags: [], ...(mpv != null ? { mpv } : {}) };
 }
 // Tiltak's answer (public/tiltak.js: winProb is White's).
 export function fromTiltak(r, mover) {
   const pv = r.pv || [];
-  return { move: pv[0] ?? r.bestmove ?? null, pv, ev: r.winProb == null ? { kind: 'pending' } : { kind: 'prob', p: side(r.winProb, mover) },
+  return { move: pv[0] ?? r.bestmove ?? null, pv, ev: probEv(r, mover),
     src: 'tiltak', depth: r.depth, tags: [] };
 }
 // A search of the position after `move` (the opponent to move there), Syntaks's or Tiltak's shape (both White's view),
 // read as the mover's line: the move, then the child's line. A mate the mover gives from the child is one move longer
 // from here (its own move first); one the opponent gives is as long.
 export function fromChild(r, move, mover) {
-  const ev = r.mate ? mateEv(r.mate, mover, 1) : r.winProb == null ? { kind: 'pending' } : { kind: 'prob', p: side(r.winProb, mover) };
+  const ev = r.mate ? mateEv(r.mate, mover, 1) : probEv(r, mover);
   return { move, pv: [move, ...(r.pv || [])], ev, src: r.engine === 'syntaks' ? 'syntaks' : 'tiltak', depth: r.depth, tags: [] };
 }
 
 // A move that ends the game where it is played (res: the game's result after it): a win in 1, a loss on the spot (it
 // completes only the opponent's road, say) or a draw. Both engine paths use it for a candidate or a miss like that.
 export function endLine(move, res, mover, src = 'solver') {
-  const ev = res.winner === mover ? { kind: 'win', n: 1, proven: true } : res.winner ? { kind: 'loss', n: 0, proven: true } : { kind: 'prob', p: 0.5 };
+  const ev = res.winner === mover ? { kind: 'win', n: 1, proven: true } : res.winner ? { kind: 'loss', n: 0, proven: true } : { kind: 'prob', p: 0.5, wdl: [0, 1000, 0], exact: true };
   return { move, pv: [move], ev, src, tags: [] };
 }
 // A candidate or a miss judged without a search, from c (the position after `move`): one that ends the game (endLine),
@@ -122,6 +133,26 @@ export function quickLine(c, move, mover, back = (m) => m) {
   return { move, pv: [move, reply], ev: { kind: 'loss', n: 1, proven: true }, src: 'solver', tags: [] };
 }
 
+// An evaluation as shares of the board's future, White's first, for the gauge and the bar:
+//   { parts: [White, draw, Black], fractions of 1 (draw null: the engine says nothing of draws, White and Black share all),
+//     pct: their labels ('62%'; the draw's null with it; null altogether where the result is proven), words }
+// Whole percents that add up to 100 (largest remainder). An estimate never says 0% or 100%: '<1%', '>99%'.
+// null: nothing to show. mover: the side to move (ev is its view).
+export function shares(ev, mover) {
+  if (ev?.kind === 'win' || ev?.kind === 'loss') {
+    const w = (ev.kind === 'win' ? mover : 3 - mover) === 1;
+    return { parts: w ? [1, 0, 0] : [0, 0, 1], pct: null, words: `${w ? 'White' : 'Black'} wins${ev.n ? ` in ${ev.n}` : ''}` };
+  }
+  if (ev?.kind !== 'prob') return null;
+  if (ev.exact) return { parts: [0, 1, 0], pct: null, words: 'Draw' };
+  const w = wdlOf(ev.wdl), x = w ? (mover === 1 ? w : turned(w)) : [side(ev.p, mover), 1 - side(ev.p, mover)], sum = x.reduce((a, b) => a + b, 0), parts = x.map((v) => v / sum);
+  const n = parts.map((v) => Math.floor(100 * v + 1e-9)), by = parts.map((v, i) => [100 * v - n[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+  for (let k = 0, left = 100 - n.reduce((a, b) => a + b, 0); k < left; k++) n[by[k][1]]++;
+  const pct = n.map((v) => (v === 0 ? '<1%' : v === 100 ? '>99%' : v + '%')), say = pct.map((t) => t.replace('<', 'under ').replace('>', 'over '));
+  return w ? { parts, pct, words: `White wins ${say[0]}, draw ${say[1]}, Black wins ${say[2]}` }
+    : { parts: [parts[0], null, parts[1]], pct: [pct[0], null, pct[1]], words: `White ${say[0]}, Black ${say[1]}` };
+}
+
 // The chip's words, from the mover's side.
 export function evalLabel(ev) {
   if (!ev) return '…';
@@ -134,14 +165,17 @@ export function evalLabel(ev) {
 
 // The chip's words spoken for the side ahead (the header speaks in colours too, so a chip never says "1%" under
 // "White 99%"): { text, side: 1 | 2 (whose colour the chip is filled with) | 0 (nobody ahead, or nothing known) }.
-// mover: the side to move at the position shown (ev is its view).
+// mover: the side to move at the position shown (ev is its view). With draws known the number is the share of wins of the
+// side ahead (as the bar has it), or the draw's where that is the likeliest.
 export function chipLabel(ev, mover) {
   if (!ev) return { text: '…', side: 0 };
   if (ev.kind === 'win') return { text: `wins in ${ev.n}`, side: mover };
   if (ev.kind === 'loss') return { text: ev.n ? `wins in ${ev.n}` : 'wins', side: 3 - mover };
   if (ev.kind === 'prob') {
-    const w = mover === 1 ? ev.p : 1 - ev.p;
-    return Math.abs(w - 0.5) < 0.05 ? { text: 'even', side: 0 } : { text: `${Math.round(Math.max(w, 1 - w) * 100)}%`, side: w > 0.5 ? 1 : 2 };
+    if (ev.exact) return { text: 'draw', side: 0 };
+    const w = side(ev.p, mover), { parts, pct } = shares(ev, mover);
+    if (parts[1] > Math.max(parts[0], parts[2])) return { text: `draw ${pct[1]}`, side: 0 };
+    return Math.abs(w - 0.5) < 0.05 ? { text: 'even', side: 0 } : { text: w > 0.5 ? pct[0] : pct[2], side: w > 0.5 ? 1 : 2 };
   }
   if (ev.kind === 'nowin') return { text: `no win ≤${ev.n ?? 2}`, side: 0 };
   return { text: '…', side: 0 };
@@ -442,7 +476,7 @@ export function fitRows(lines, n) {
 // An evaluation seen from the other side, a move later (down: what the mover's move leads to) or a move earlier. null: it
 // says nothing there (the game is over, or "no forced win").
 function turnEv(ev, down) {
-  if (ev?.kind === 'prob') return { kind: 'prob', p: 1 - ev.p };
+  if (ev?.kind === 'prob') return { ...ev, p: 1 - ev.p, ...(ev.wdl ? { wdl: turned(ev.wdl) } : {}) };
   if (ev?.kind === 'win') { const n = ev.n - (down ? 1 : 0); return n > 0 ? { ...ev, kind: 'loss', n } : null; }
   if (ev?.kind === 'loss') return ev.n || !down ? { ...ev, kind: 'win', n: ev.n + (down ? 0 : 1) } : null;
   return null;
