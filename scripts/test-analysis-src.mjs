@@ -292,7 +292,7 @@ await test('the analysis view off (window.TINUE_ANALYSIS false): the one engine 
   assert.equal(on({ TINUE_ANALYSIS: true }), true);
   // the view's module is asked for only with the flag; without it (or if it can't be fetched) ana is null, and every hand-off
   // in app.js is behind it
-  assert.match(code(app), /\nlet ana = null, anaReady = null;\n[\s\S]*?\nconst loadAna = \(\) => anaReady \|\|= Promise\.all\(\[import\('\.\/analysis-view\.js'\), anaCss\(\)\]\)\.then\([\s\S]*?\}\)\.catch\(\(e\) => console\.warn\(e\)\);/);
+  assert.match(code(app), /\nlet ana = null, anaReady = null;\n[\s\S]*?\nconst loadAna = \(\) => anaReady \|\|= Promise\.all\(\[import\('\.\/analysis-view\.js'\), anaCss\(\)\]\)\.then\([\s\S]*?\}\)\.catch\(\(e\) => \{ anaReady = null; console\.warn\(e\); \}\);/);
   // asked for after the page has loaded, idle, or at the first puzzle finished; never by the page's first modules
   assert.match(app, /\nif \(ANALYSIS\) \{\n  const soon = \(\) => \(globalThis\.requestIdleCallback \|\| setTimeout\)\(loadAna\);\n  if \(document\.readyState === 'complete'\) soon\(\); else addEventListener\('load', soon, \{ once: true \}\);\n\}/);
   assert.equal([...code(app).matchAll(/\bloadAna\b/g)].length, 3, 'asked for nowhere else');
@@ -310,6 +310,7 @@ await test('the analysis view off (window.TINUE_ANALYSIS false): the one engine 
   assert.doesNotMatch(all, /ANALYSIS/);
   const row = fn('engineRow');
   assert.doesNotMatch(row, /chip|data-line|threat|thr|tag/, 'one row: no chips, no line rows, no threats or Threats button, no tags');
+  assert.match(row, /> 0\.995 \? '&gt;99'/, 'never 100% for an estimate');
   assert.match(row, /data-pv="0\.\$\{k\}"/, 'line 1\'s moves play as before (playPV(0, k))');
   // PTN Ninja ↗: the nav button is production's too (Sasha, 2026-11-22), once the puzzle is over and only then (the link
   // carries the solution); the info row's link stays the analysis view's

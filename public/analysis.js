@@ -147,7 +147,9 @@ export function shares(ev, mover) {
   if (ev.exact) return { parts: [0, 1, 0], pct: null, words: 'Draw' };
   const w = wdlOf(ev.wdl), x = w ? (mover === 1 ? w : turned(w)) : [side(ev.p, mover), 1 - side(ev.p, mover)], sum = x.reduce((a, b) => a + b, 0), parts = x.map((v) => v / sum);
   const n = parts.map((v) => Math.floor(100 * v + 1e-9)), by = parts.map((v, i) => [100 * v - n[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
-  for (let k = 0, left = 100 - n.reduce((a, b) => a + b, 0); k < left; k++) n[by[k][1]]++;
+  const left = 100 - n.reduce((a, b) => a + b, 0);
+  if (w && x[0] === x[2]) { if (left === 1) n[1]++; else if (left) { n[0]++; n[2]++; } } // (equal chances stay equal: an odd point is the draw's)
+  else for (let k = 0; k < left; k++) n[by[k][1]]++;
   const pct = n.map((v) => (v === 0 ? '<1%' : v === 100 ? '>99%' : v + '%')), say = pct.map((t) => t.replace('<', 'under ').replace('>', 'over '));
   return w ? { parts, pct, words: `White wins ${say[0]}, draw ${say[1]}, Black wins ${say[2]}` }
     : { parts: [parts[0], null, parts[1]], pct: [pct[0], null, pct[1]], words: `White ${say[0]}, Black ${say[1]}` };

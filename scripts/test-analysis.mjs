@@ -480,6 +480,9 @@ test('shares: whole percents that add up to 100, White\'s first, whoever is to m
     [a, b, 1000 - a - b].forEach((v, i) => assert.ok(Math.abs(n[i] - v / 10) < 1, 'within a point'));
     assert.ok(Math.abs(r.parts[0] + r.parts[1] + r.parts[2] - 1) < 1e-9);
   }
+  assert.deepEqual(shares(pr([495, 10, 495]), W).pct, ['49%', '2%', '49%'], 'equal chances print equal');
+  assert.deepEqual(shares(pr([5, 990, 5]), B).pct, ['<1%', '>99%', '<1%']);
+  for (let a = 0; a <= 500; a++) { const { pct } = shares(pr([a, 1000 - 2 * a, a]), W); assert.equal(pct[0], pct[2], a); }
   assert.deepEqual(shares(pr([998, 1, 1]), W).pct, ['>99%', '<1%', '<1%']);
   assert.equal(shares(pr([998, 1, 1]), B).words, 'White wins under 1%, draw under 1%, Black wins over 99%');
   assert.deepEqual(shares(pr([1000, 0, 0]), W).pct, ['>99%', '<1%', '<1%'], 'nothing is proven');

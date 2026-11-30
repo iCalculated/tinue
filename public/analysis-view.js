@@ -452,7 +452,7 @@ export function createAnalysis(d) {
     b.remove(); el.append(t.content);
   };
   const hide = (el, h) => { if (el && el.hidden !== h) el.hidden = h; };
-  const attr = (el, k, v) => { if (el && el.getAttribute(k) !== String(v)) el.setAttribute(k, v); };
+  const attr = (el, k, v) => { if (el && v == null) el.removeAttribute(k); else if (el && el.getAttribute(k) !== String(v)) el.setAttribute(k, v); };
   const css = (el, k, v) => { if (!el) return; if (k[0] !== '-') { if (el.style[k] !== v) el.style[k] = v; } else if (el.style.getPropertyValue(k) !== v) el.style.setProperty(k, v); };
   const cls = (el, c) => { if (el && el.className !== c) el.className = c; };
   const mvHtml = (ptn) => ptnParts(ptn).map((x) => x.c === 'q' ? esc(x.t) : `<i class="${x.c}">${esc(x.t)}</i>`).join('');
@@ -531,13 +531,13 @@ export function createAnalysis(d) {
       const w = P.over.winner, vd = w ? `${colorName(w)} won` : 'Draw';
       return { vd, sub: 'game over', p: w ? +(w === 1) : 0.5, sh: { parts: [+(w === 1), +!w, +(w === 2)], pct: null, words: vd }, solid: true, said: vd };
     }
-    if (!on) return { vd: 'Engine off', sub: '', p: null, src: '' };
+    if (!on) return { vd: 'Engine off', sub: 'turn on for chances', p: null, src: '' };
     const pr = proofOf(P), ev = pr && !(pr.kind === 'win' && l1?.ev.kind === 'win' && l1.ev.n <= pr.n) ? pr : l1 && l1.ev.kind !== 'pending' && !onlyLoss(l1) ? l1.ev : entry(P.key).eng?.done ? null : entry(P.key).ev || null;
     const guess = l1?.prov || !l1, src = paced > now() ? `Syntaks in ${Math.ceil((paced - now()) / 1000)} s`
       : e.down ? `No answer <button type="button" class="link" data-retry>Retry</button>`
       : e.src === 'syntaks' ? syntaksSrc(e) + (e.depth && !(ev?.kind === 'win' || ev?.kind === 'loss') ? ` · depth ${e.depth}` : '')
       : e.src === 'solver' ? d.SRC.solver('').replace('>solver<', '>Solver<') : (d.SRC[e.src]?.(e.nodes ? ` (${e.nodes} nodes, ${Math.round(e.ms || 0)} ms)` : '') || '') + (e.depth && !(ev?.kind === 'win' || ev?.kind === 'loss') ? ` · depth ${e.depth}` : ''); // (a mate's depth says nothing)
-    if (!ev) return { vd: e.none ? (/inconclusive/i.test(e.none) ? 'No win found' : 'No forced win') : '…', sub: '', p: null, src, busy };
+    if (!ev) return { vd: e.none ? (/inconclusive/i.test(e.none) ? 'No win found' : 'No forced win') : '…', sub: !e.none && busy ? 'thinking' : '', p: null, src, busy };
     const who = (me) => colorName(me ? P.mover : 3 - P.mover), p = d.whiteChance(ev, P.mover), sh = shares(ev, P.mover), c = chipLabel(ev, P.mover);
     const vd = ev.kind === 'win' ? `${who(true)} wins in ${ev.n}` : ev.kind === 'loss' ? `${who(false)} wins${ev.n ? ` in ${ev.n}` : ''}`
       : ev.kind === 'nowin' ? `No forced win in ${ev.n}` : c.side ? `${colorName(c.side)} ${c.text}` : c.text[0].toUpperCase() + c.text.slice(1);
@@ -582,13 +582,14 @@ export function createAnalysis(d) {
     d.refreshNinja && ninjaSoon();
   }
   let ninjaT = null;
-  const ninjaSoon = () => { drop(ninjaT); ninjaT = later(d.refreshNinja, 120); };
+  const ninjaSoon = () => { ninjaT ??= later(() => { ninjaT = null; d.refreshNinja(); }, 120); }; // (not put off by each redraw: an engine's many would leave the link at an older step)
   // The chances, White's part first (from the bottom of the gauge, from the left of the bar): two fills each, scaled, so
-  // nothing is laid out; nothing known yet, they stay where they were, dimmed.
+  // nothing is laid out; nothing known (or the engine off), both are a plain track: no part of it is anybody's.
   function drawGauge(v) {
     if (v.sh) ui.sh = v.sh;
     const [w, dr] = ui.sh?.parts || [0.5, null], place = boardPlace(board.look, cur.size), g = ui.gauge, at = [w + (dr || 0), w];
-    const dim = on || cur.over ? (!v.sh ? '0.45' : v.solid ? '1' : '0.6') : '0';
+    const dim = !v.sh ? '0' : v.solid ? '1' : '0.6';
+    cls(g, 'ana-gauge' + (v.sh ? '' : ' none')); cls(ui.bar, 'ana-bar' + (v.sh ? '' : ' none'));
     ui.fills.forEach((fs, k) => fs.forEach((f, i) => { css(f, 'transform', `scale${k ? 'X' : 'Y'}(${+at[i].toFixed(3)})`); css(f, 'opacity', dim); }));
     css(g, 'top', (place ? 100 * place.top * place.ratio : 0).toFixed(3) + '%'); css(g, 'height', (place ? 100 * place.ratio : 100).toFixed(3) + '%');
     ui.now = v.sh ? v : null; // (what the numbers say)
@@ -629,7 +630,8 @@ export function createAnalysis(d) {
       hide(r.chip, !!msgs.length);
       const sh = l && shares(l.ev, P.mover), words = !l ? '' : (sh ? sh.words : c.text) + (l.ev.proven ? ', proven' : '');
       css(r.chip, '--w', sh?.pct ? (100 * sh.parts[0]).toFixed(1) + '%' : ''); css(r.chip, '--d', sh?.pct ? (100 * (sh.parts[0] + (sh.parts[1] || 0))).toFixed(1) + '%' : '');
-      if (l) { attr(r.chip, 'aria-pressed', i === S.sel); attr(r.chip, 'aria-label', `${l.move}${l.tags.map((t) => TAG_WORDS[t] ? ', ' + TAG_WORDS[t] : '').join('')}: ${words}`); attr(r.chip, 'title', words); }
+      attr(r.chip, 'aria-pressed', l ? i === S.sel : null); attr(r.chip, 'title', l ? words : null); // (an empty chip says nothing)
+      attr(r.chip, 'aria-label', l ? `${l.move}${l.tags.map((t) => TAG_WORDS[t] ? ', ' + TAG_WORDS[t] : '').join('')}: ${words}` : null);
       const pv = l ? numberedPV(l.pv.slice(0, PVS), P.g.ply) : [];
       for (let k = 0; k < PVS; k++) {
         const m = pv[k];
@@ -675,6 +677,7 @@ export function createAnalysis(d) {
     };
     return (at) => (tree.get(at) || []).map((k) => ({ at, first: k.ptn, html: seq(at, [k], true) }));
   }
+  const worth = (el, [val, words]) => { el.dataset.v = val; if (!el.matches('.unplayed')) el.title = words; }; // (its own title stays)
   function drawList(v) {
     const S = d.S(), official = d.officialLine(), startPly = S.hist.length ? 0 : Game.fromTPS(S.p.tps).ply;
     const key = JSON.stringify([official, S.tries, S.misses]);
@@ -693,12 +696,12 @@ export function createAnalysis(d) {
         const p = (el.dataset.i ? official.slice(0, +el.dataset.i) : nodes[+el.dataset.t]).join(' ');
         ui.els.set(p, [...(ui.els.get(p) || []), el]);
       }
-      for (const [p, val] of S.vals || []) for (const el of ui.els.get(p) || []) el.dataset.v = val;
+      for (const [p, val] of S.vals || []) for (const el of ui.els.get(p) || []) worth(el, val);
     }
-    // what a visited position was worth, small beside its move
+    // what a visited position was worth, small beside its move: White's wins, the bar's number (its title has all three)
     if (v.ev && v.solid && !cur.over && v.ev.kind !== 'nowin') {
-      const pc = Math.round(v.p * 100), val = v.ev.exact ? '½' : v.ev.kind === 'prob' ? (pc < 1 ? '<1' : pc > 99 ? '>99' : String(pc)) : '#' + v.ev.n;
-      if ((S.vals ||= new Map()).get(cur.path) !== val) { S.vals.set(cur.path, val); for (const el of ui.els.get(cur.path) || []) el.dataset.v = val; }
+      const val = v.ev.exact ? '½' : v.ev.kind === 'prob' ? v.sh.pct[0].replace('%', '') : '#' + v.ev.n, old = (S.vals ||= new Map()).get(cur.path);
+      if (old?.[0] !== val || old[1] !== v.sh.words) { S.vals.set(cur.path, [val, v.sh.words]); for (const el of ui.els.get(cur.path) || []) worth(el, [val, v.sh.words]); }
     }
     if (ui.lit !== cur.path) {
       for (const el of ui.els.get(ui.lit) || []) el.classList.remove('cur');

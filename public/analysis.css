@@ -94,6 +94,10 @@
 .ana-gauge { position: absolute; left: calc(100% + 6px); width: 12px; border-radius: 3px; overflow: hidden; background: var(--p2); box-shadow: 0 0 0 1px #4b4741; pointer-events: none; }
 .ana-gauge i, .ana-bar i { position: absolute; inset: 0; background: var(--p1); transform-origin: 50% 100%; transition: transform .3s ease, opacity .2s; }
 .ana-bar i { transform-origin: 0 50%; }
+.ana-gauge, .ana-bar { transition: background-color .2s; }
+.ana-gauge.none, .ana-bar.none { background: var(--bg3); box-shadow: 0 0 0 1px var(--line); }
+.ana-gauge.none::after { opacity: .3; }
+.ana-gauge.none, .ana-bar.none, .ana-gauge.none i, .ana-bar.none i { transition-delay: .25s; } /* (a position answered at once: no blink between) */
 .ana-gauge i.d, .ana-bar i.d { background: #8f8a82; }
 .ana-gauge::after { content: ''; position: absolute; inset: 0; background: linear-gradient(#6b655e, #6b655e) 0 25% / 100% 1px no-repeat, linear-gradient(#9a6a3a, #9a6a3a) 0 50% / 100% 2px no-repeat, linear-gradient(#6b655e, #6b655e) 0 75% / 100% 1px no-repeat; opacity: .8; }
 .ana-bar { display: block; position: relative; height: 18px; margin: 0 1px 8px; border-radius: 3px; overflow: hidden; background: var(--p2); box-shadow: 0 0 0 1px #4b4741; }
@@ -146,6 +150,7 @@
   .eng.ana.docked .ana-rows { border-bottom: 0; }
   .eng.ana.docked .ana-row.ln { padding: 0; }
   .eng.ana.docked .ana-row .chip { width: 66px; }
+  .eng.ana.docked .ana-row .chip.s0.wd { font-size: 11px; }
   .eng.ana.docked .ana-row.ln.sel::before { left: -12px; }
   .eng.ana.docked .ana-row .pvm { height: 32px; }
   .eng.ana.docked .ana-row .pvline { height: 32px; }
@@ -166,6 +171,6 @@
   .ana-peek { width: 168px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ana-gauge i, .ana-bar i, .ana-sw i, .ana-sw i::after { transition: none; }
+  .ana-gauge, .ana-bar, .ana-gauge i, .ana-bar i, .ana-sw i, .ana-sw i::after { transition: none; }
   .ana-prog.on::after, .ana-peek { animation: none; }
 }

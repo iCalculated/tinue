@@ -558,11 +558,11 @@ const ANALYSIS = window.TINUE_ANALYSIS === true;
 // at once); no engine with them. Both stamped as this module is (build-static.sh's ?v=), so a release never mixes them.
 // Until they are here, or if they can't be, ana is null and the page is as with the view off.
 let ana = null, anaReady = null;
-const anaCss = () => new Promise((ok, no) => document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: new URL('./analysis.css' + new URL(import.meta.url).search, import.meta.url).href, onload: ok, onerror: () => no(new Error('analysis.css')) })));
+const anaCss = () => anaCss.ready ||= new Promise((ok, no) => document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: new URL('./analysis.css' + new URL(import.meta.url).search, import.meta.url).href, onload: ok, onerror: (e) => { e.target.remove(); anaCss.ready = null; no(new Error('analysis.css')); } })));
 const loadAna = () => anaReady ||= Promise.all([import('./analysis-view.js'), anaCss()]).then(([m]) => {
   ana = m.createAnalysis({ S: () => S, board, engine, tiltak, serverAnalyze, API, SRC, store, finePointer, pend: () => pend, shownLine, officialLine, gameAt, enginePos, fromEngine, treePlies, whiteChance,
     colorName, esc, showLine, viewPly, afterExplore, navTo, listRows, fitDock, justLocked: () => justViewed() || justEnded(), loadNext, refreshNinja, playPV, overText: () => overNote(shownOver()).split('. ')[0] });
-}).catch((e) => console.warn(e));
+}).catch((e) => { anaReady = null; console.warn(e); }); // (asked again at the next puzzle finished)
 if (ANALYSIS) {
   const soon = () => (globalThis.requestIdleCallback || setTimeout)(loadAna);
   if (document.readyState === 'complete') soon(); else addEventListener('load', soon, { once: true });
@@ -1740,7 +1740,7 @@ function engineRow() {
   else {
     const ev = l1.ev, who = (me) => colorName(me ? mover : 3 - mover), pw = whiteChance(ev, mover);
     const fav = ev.kind === 'win' ? `${who(true)} wins in ${ev.n}` : ev.kind === 'loss' ? `${who(false)} wins in ${ev.n}`
-      : pw == null ? '' : Math.abs(pw - 0.5) < 0.05 ? 'Even' : `${pw > 0.5 ? 'White' : 'Black'} ${Math.round(Math.max(pw, 1 - pw) * 100)}%`;
+      : pw == null ? '' : Math.abs(pw - 0.5) < 0.05 ? 'Even' : `${pw > 0.5 ? 'White' : 'Black'} ${Math.max(pw, 1 - pw) > 0.995 ? '&gt;99' : Math.round(Math.max(pw, 1 - pw) * 100)}%`; // (nothing proven: never 100%)
     // (the solver's proven win has no chance bar, as before)
     lead = (pw == null || e.src === 'solver' ? '' : `<span class="bar" title="White’s chances"><i style="width:${(pw * 100).toFixed(1)}%"></i></span>`) + (fav ? `<b>${fav}</b>` : '');
     pv = (l1.pv || []).slice(0, 8).map((m, k) => `<button class="pvm" data-pv="0.${k}">${esc(m)}</button>`).join('');
