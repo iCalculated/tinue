@@ -8,10 +8,11 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { testServer, ROOT } from './lib/boot.mjs';
+import { duelClient } from './lib/duel-client.mjs';
 import * as D from '../public/duel-rules.js';
 import * as R from '../public/rush-rules.js';
 import { createRush } from '../server/rush.js';
-import { createDuel, LEFT_MS, SET_LEN } from '../server/duel.js';
+import { createDuel, LEFT_MS, SET_LEN, MAX_ROUNDS, MAX_IP_ROOMS, MAX_IP_STARTS, MAX_SETS } from '../server/duel.js';
 
 let n = 0, failed = 0;
 const test = async (name, fn) => { try { await fn(); n++; console.log('ok', name); } catch (e) { failed++; console.log('FAIL', name, '\n ', (e.stack || String(e)).split('\n').slice(0, 14).join('\n  ')); } };
@@ -136,8 +137,10 @@ await test('names only as public: accounts by name, guests as null; no gid, id o
   const w2 = room(); w2.db.prepare("INSERT INTO users (id, name, token_hash, created_at) VALUES (5, NULL, 'x', 1), (6, 'Cy', 'y', 1)").run();
   const [g, h] = await lobby(w2, { user: { id: 5, name: null } }); w2.db.exec("UPDATE users SET name = 'Gus' WHERE id = 5"); await h.poll(); assert.equal(h.you().name, 'Gus');
   h.opt.user = { id: 6, name: 'Cy' }; await h.poll(); await g.poll(); assert.equal(g.you().name, 'Cy');
-  // a gid that joined an account is that account: its browser, signed out, gets its own seat back
-  w2.db.prepare("UPDATE users SET gid = ? WHERE id = 5").run(gid('f')); const f = w2.player('f'); await f.join(g.code); assert.equal(f.s.me, 0);
+  // a browser id alone is no credential for a named account: signed out, its browser gets neither that account's seat nor
+  // its waiting room (a guest's seat, and a nameless account's, it does get back)
+  w2.db.prepare("UPDATE users SET gid = ? WHERE id = 5").run(gid('f')); const f = w2.player('f'); await f.join(g.code); assert.equal(f.last.body.error, 'full'); await f.create(); assert.notEqual(f.code, g.code);
+  const w3 = room(); w3.db.prepare("INSERT INTO users (id, name, token_hash, created_at, gid) VALUES (5, NULL, 'x', 1, ?)").run(gid('f')); const [n5] = await lobby(w3, { user: { id: 5, name: null } }); const f3 = w3.player('f'); await f3.join(n5.code); assert.equal(f3.s.me, 0);
 });
 
 await test('tokens: solo run tokens are refused here and seat tokens there (another label); a freed seat\'s and another room\'s token die', async () => {
@@ -147,7 +150,7 @@ await test('tokens: solo run tokens are refused here and seat tokens there (anot
   const solo = sign.run('rush', 6, T);
   for (const seat of [solo, a.seat.slice(0, -1) + (a.seat.endsWith('A') ? 'B' : 'A'), '', null, 5, a.seat + 'x', {}]) assert.equal((await w.call({ op: 'poll', code: a.code, seat, page: a.page })).body.error, 'seat');
   assert.deepEqual((await w.call({ ...body([{ id: 'p1' }], '1'), code: a.code, seat: solo, round: 1 }, { route: 'POST /api/rush/duel/result' })).body, { error: 'bad run' });
-  const [c] = await lobby(w); assert.equal((await w.call({ op: 'poll', code: a.code, seat: c.seat, page: a.page })).body.error, 'seat');
+  const c = w.player('e'); await c.create(); assert.equal((await w.call({ op: 'poll', code: a.code, seat: c.seat, page: a.page })).body.error, 'seat');
   await b.leave(); assert.equal((await b.poll()).body.error, 'seat'); await a.poll(); assert.equal(a.s.phase, 'wait'); assert.equal(a.s.note.k, 'left');
   const d = w.player('d'); await d.join(a.code); assert.equal(d.s.me, 1); assert.equal((await b.poll()).body.error, 'seat', 'nor for the next one\'s');
 });
@@ -235,8 +238,89 @@ await test('starting late: a full clock, seen; never: left at 20 s of silence or
   await a.prog(''); T += 8000; await b.poll(); await a.prog(''); assert.equal(a.you().run.began, false); T += 100; await b.prog('', { left: 180e3 }); await a.prog('1'); assert.deepEqual([a.you().run.began, a.you().run.left], [true, 180e3]);
   const w2 = room(), [c, d] = await lobby(w2); await go(c, d); await c.prog('');
   for (let i = 0; i < 12; i++) { T += 5500; await c.prog('1'); await d.poll(); }
-  assert.deepEqual([d.me().run.over, d.me().run.never], ['left', true]); await d.prog('11'); assert.equal(d.me().run.over, 'left', 'too late to begin');
+  assert.deepEqual([d.me().run.over, d.me().run.never], ['left', true]); for (const x of [{}, { age: 100 }, { age: 65e3 }]) await d.prog('11', x); assert.equal(d.me().run.over, 'left', 'here all the while, and too late to begin');
   for (let i = 0; i < 130; i++) { T += 10e3; await c.prog('1'); } assert.equal(c.me().run.over, 'left'); assert.equal(c.s.phase, 'done');
+});
+
+await test('offline across go for longer than that: a run that began in time counts, however late it is heard of; quiet and back in time begins; one that began too late doesn\'t', async () => {
+  for (const off of [64e3, 150e3]) { // (a server down from go on is the same: nobody is heard)
+    const w = room(), [a, b] = await lobby(w); await go(a, b); await b.prog('');
+    for (let t = 0; t < off; t += 4000) { T += 4000; await b.prog('11'); }
+    assert.deepEqual([b.you().run.over, b.you().run.never], ['left', true]);
+    await a.prog('1'.repeat(10), { age: off - 500 }); assert.deepEqual([a.me().run.over, a.me().run.score], [null, 10]); await b.prog('11'); assert.deepEqual([b.you().run.over, b.you().run.score], [null, 10]);
+    await b.prog('11', { end: true }); await a.prog('1'.repeat(12), { age: off + 500, end: true }); assert.equal(a.s.phase, 'done'); assert.equal(D.outcome(a.me().run, a.you().run).win, 1);
+  }
+  const w = room(), [a, b] = await lobby(w), [set] = await go(a, b); for (let t = 0; t < 190e3; t += 5000) { T += 5000; await b.prog('11', { age: t }); } await b.prog('11', { end: true });
+  assert.equal((await a.result(body(set, '111'))).code, 200); await b.poll(); assert.deepEqual([b.you().run.over, b.you().run.score], ['done', 3], 'or its result alone');
+  const w2 = room(), [c, d] = await lobby(w2); await go(c, d); await c.prog(''); T += 25e3; await c.prog(''); assert.equal(c.you().run.over, 'left'); await d.poll(); assert.equal(d.me().run.over, null, 'back in time'); T += 10e3; await d.prog('', { age: 10 }); assert.equal(d.me().run.began, true);
+  const w9 = room(), [k, l] = await lobby(w9); await go(k, l); T += 30e3; w9.duel.tick(); await k.poll(); assert.deepEqual([k.s.phase, k.me().run.over, k.you().run.over], ['run', null, 'left'], 'both quiet, one back'); await l.prog('1', { age: 29e3 }); assert.equal(l.me().run.over, null);
+  const w3 = room(), [e, f] = await lobby(w3); await go(e, f); T += 100e3; await e.prog('11', { age: 10e3 }); assert.equal(e.me().run.over, 'left'); await f.prog('1', { age: 99e3 }); assert.equal(f.me().run.over, null);
+  const w4 = room(), [g, h] = await lobby(w4); await go(g, h); w4.duel.flush(); w4.close(); T += 90e3; const w5 = room({ file: w4.file }), G = w5.player('a'), H = w5.player('b'); for (const [o, p] of [[g, G], [h, H]]) { p.code = o.code; p.seat = o.seat; p.n = o.n; p.s = o.s; await p.prog('111', { age: 89e3 }); assert.deepEqual([p.me().run.over, p.me().run.score], [null, 3], 'the server down across go'); }
+});
+
+await test('a dead board is said with every poll: its leave lost, the room still hears; a finished opponent gets the result', async () => {
+  const w = room(), [a, b] = await lobby(w); await go(a, b); await a.prog(''); await b.prog(''); T += 9000; await b.prog('111', { end: true });
+  await a.prog('1', { gone: true }); assert.deepEqual([a.me().run.over, a.me().run.score, a.s.phase], ['left', 1, 'done']); await a.prog('1111', { gone: true }); assert.equal(a.me().run.score, 1);
+});
+
+await test('a page that comes back to its duel is heard at once; what it said before is not', async () => {
+  const w = room(), [a, b] = await lobby(w); for (let i = 0; i < 40; i++) { T += 1000; await a.poll({ ready: i > 30 }); await b.poll(); } assert.equal(b.you().ready, true);
+  await a.join(); assert.equal(a.me().ready, false, 'opened again: not ready'); await a.poll({ ready: true }); await b.poll({ ready: true }); assert.equal(b.s.phase, 'load');
+  const w2 = room(), [c, d] = await lobby(w2); await c.poll({ ready: true }); await c.create(); assert.equal(c.me().ready, false);
+  const old = w2.player('a'); Object.assign(old, { code: c.code, seat: c.seat, page: c.page, n: c.n - 1, s: c.s }); await old.poll({ ready: true }); assert.equal(old.me().ready, false, 'a delayed poll of before'); void d;
+});
+
+await test('Duel again after going off with the link: the room where the friend is; after a restart too; not one the friend has left', async () => {
+  const w = room(), a = w.player('a'), b = w.player('b'); await a.create(); const code = a.code; await b.join(code); for (let i = 0; i < 6; i++) { T += 5000; await b.poll(); }
+  a.page = 'afresh000'; await a.create(); assert.deepEqual([a.code, a.s.phase, a.s.me], [code, 'lobby', 0]); await b.poll(); assert.equal(b.you().here, 'on');
+  w.duel.flush(); w.close(); const w2 = room({ file: w.file }), A = w2.player('a'); A.code = code; await A.create(); assert.equal(A.code, code); const X = w2.player('e'); X.code = code; await X.create(); assert.notEqual(X.code, code, 'a code is nothing to another player');
+  await A.create(); T += 130e3; const n = w2.player('a'); await n.create(); assert.equal(n.s.phase, 'wait');
+});
+
+await test('the room\'s owner: the creator; after they leave in the countdown, whoever stayed (Cancel is theirs, and a silent newcomer is freed)', async () => {
+  const w = room(), [a, b] = await lobby(w); assert.deepEqual([a.s.host, b.s.host], [true, false]); await go(a, b); T -= 3000; await a.leave(); await b.poll(); assert.equal(b.s.host, true);
+  const d = w.player('d'); await d.join(a.code); assert.deepEqual([d.s.me, d.s.host], [0, false]); await d.leave(); await b.poll(); assert.equal(b.s.phase, 'wait', 'the newcomer\'s leave closes nothing');
+  await d.join(); for (let i = 0; i < 25; i++) { T += 5000; await b.poll(); } assert.equal(b.s.phase, 'wait', 'nor does its silence hold the seat'); await d.join(); await b.leave(); await d.poll(); assert.equal(d.s.why, 'cancelled');
+});
+
+await test('a leave before go on the server\'s clock doesn\'t wipe a run that has begun (a page whose go came early)', async () => {
+  const w = room(), [a, b] = await lobby(w); await go(a, b); T -= 900; await a.prog('1'); await b.leave(); await a.prog('1'); assert.deepEqual([a.s.phase, a.me().run.score, a.you().run.over, a.you().run.never], ['run', 1, 'left', true]);
+});
+
+await test('a result with a player only lost is provisional: no marks or puzzles for either, until their clock must be out; seen then, it is final', async () => {
+  const w = room(), [a, b] = await lobby(w), [set] = await go(a, b); await a.prog(''); await b.prog(''); T += 9000; await a.prog('11', { left: 120e3 }); await b.prog('1011', { end: true }); T += 21e3; await b.poll();
+  assert.deepEqual([b.s.phase, b.s.prov, b.s.ids, b.you().run.marks, b.me().run.combo], ['done', true, undefined, undefined, undefined]);
+  await a.join(); none(a.last.body, set[2].id, 'marks', 'ids', '1011'); assert.equal(a.s.prov, true);
+  await a.prog('111', { left: 90e3 }); assert.deepEqual([a.s.phase, a.me().run.over], ['run', null]);
+  T += 25e3; await b.poll(); assert.equal(b.s.prov, true); T += 100e3; await b.poll(); assert.equal(b.s.prov, true); T += 30e3; await b.poll(); assert.deepEqual([b.s.prov, b.you().run.marks], [undefined, '111']);
+  await a.join(); assert.equal(a.you().run.marks, '1011'); await a.prog('11111'); assert.deepEqual([a.s.phase, a.me().run.score], ['done', 3], 'it has seen the puzzles: final');
+});
+
+await test('a clock shown is never past what bonuses allow; a result is shown only as fast as it can be (stored and flagged all the same); one posted after a leave is not written over', async () => {
+  const w = room(), [a, b] = await lobby(w), [set] = await go(a, b); await a.prog('', { left: 1e9 }); assert.ok(a.me().run.left <= 190e3, String(a.me().run.left));
+  T += 50; assert.equal((await a.result(body(set, '1'.repeat(100)))).code, 200); await b.prog(''); assert.deepEqual([b.you().run.over, b.you().run.score], ['done', 0]);
+  const x = w.db.prepare('SELECT score, flags FROM duel_results').get(); assert.equal(x.score, 100); assert.match(x.flags, /fast/);
+  const w2 = room(), [c, d] = await lobby(w2), [s2] = await go(c, d); await c.prog(''); T += 20e3; await c.leave({ p: { round: 1, began: true, marks: '11', left: 9 } }); await c.result(body(s2, '111')); await d.prog('1'); await d.prog('1', { end: true }); assert.equal(d.s.phase, 'done');
+  assert.deepEqual({ ...w2.db.prepare('SELECT score, over, ms, played_at > 0 p FROM duel_results WHERE seat = 0').get() }, { score: 3, over: 'left', ms: 180000, p: 1 });
+});
+
+await test('what one client can make the server store is bounded: rounds a room, starts and rooms an address, sets in all; a set whose round never began isn\'t kept; no space is "busy", never "gone"', async () => {
+  const sets = (w) => w.db.prepare('SELECT COUNT(*) n FROM duel_sets').get().n;
+  let w = room(), [a, b] = await lobby(w);
+  for (let i = 0; i < 5; i++) { await a.poll({ ready: true }); await b.poll({ ready: true }); assert.equal(b.s.phase, 'load'); T += 15500; await a.poll(); await b.poll(); } assert.equal(sets(w), 0, 'loads that failed');
+  await a.poll({ ready: true }); await b.poll({ ready: true }); await b.leave(); assert.equal(sets(w), 0); await b.join(); await a.poll(); await b.poll(); await go(a, b); T -= 2000; await b.leave(); assert.equal(sets(w), 0, 'left in the countdown');
+  w = room(); [a, b] = await lobby(w, {}, {});
+  for (let i = 0; i < MAX_ROUNDS + 3 && a.s.phase !== 'closed'; i++) { await a.poll({ ready: true }); await b.poll({ ready: true }); if (b.s.phase !== 'load') { await a.poll(); break; } await a.poll({ have: b.s.round }); await b.poll({ have: b.s.round }); await a.poll(); T = a.s.goAt; await a.prog('', { end: true }); await b.prog('', { end: true }); assert.equal(b.s.phase, 'done'); await a.poll(); }
+  assert.deepEqual([a.s.phase, a.s.why, a.s.round, sets(w)], ['closed', 'rounds', MAX_ROUNDS, MAX_ROUNDS]);
+  w = room(); let n = 0; for (let k = 0; k < MAX_IP_ROOMS + 5; k++) if ((await w.call({ op: 'create', page: 'pagepage', guest: { gid: (k + 1e6).toString(16).padStart(32, '0') } })).code === 200) n++; assert.equal(n, MAX_IP_ROOMS); assert.equal((await w.player('a', { ip: '2.2.2.2' }).create()).code, 200);
+  w = room(); n = 0; for (let k = 0; k < 4; k++) { [a, b] = [w.player('a'), w.player('b')]; a.id = () => ({ guest: { gid: gid('' + k) } }); b.id = () => ({ guest: { gid: gid('' + (k + 5)) } }); await a.create(); await b.join(a.code); await a.poll(); await b.poll(); for (let i = 0; i < 40; i++) { await a.poll({ ready: true }); await b.poll({ ready: true }); if (b.s.phase === 'load') n++; await b.leave(); await b.join(); await a.poll(); await b.poll(); } } assert.equal(n, MAX_IP_STARTS); assert.equal(b.s.phase, 'lobby');
+  T += 3601e3; w = room(); w.db.exec(`WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < ${MAX_SETS}) INSERT INTO duel_sets SELECT 'x' || i, 1, ${T - 1800e3}, '[]' FROM k`); [a, b] = await lobby(w); await a.poll({ ready: true }); await b.poll({ ready: true }); assert.deepEqual([b.s.phase, b.s.note.k], ['lobby', 'busy']); assert.match(D.noteText(b.s.note), /Too many duels/);
+  T += 1900e3; await a.poll(); await b.poll(); await b.join(); await a.join(); await a.poll(); await b.poll(); if (a.s.phase === 'closed') [a, b] = await lobby(w); await a.poll({ ready: true }); await b.poll({ ready: true }); assert.equal(b.s.phase, 'load', 'older ones make way'); assert.ok(sets(w) < MAX_SETS);
+  w = room(); w.db.exec(`WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < 900) INSERT INTO duel_sets SELECT 'x' || i, 1, ${T - 3 * 864e5}, '[]' FROM k`); w.duel.sweep(); assert.equal(sets(w), 0, 'a sweep keeps up');
+  // no space in memory for a room that exists
+  w = room(); [a, b] = await lobby(w); const [set] = await go(a, b); await a.prog(''); w.duel.flush(); w.close(); w = room({ file: w.file }); for (let i = 0; i < 500; i++) await w.call({ op: 'create', page: 'pagepage', guest: { gid: (i + 1e6).toString(16).padStart(32, '0') } }, { ip: '3.3.3.' + i });
+  for (const r of [await w.call({ op: 'poll', code: a.code, seat: a.seat, page: a.page, n: 99 }), await w.call({ op: 'join', code: a.code, page: 'pagepage', guest: { gid: gid('a') } }), await w.call({ ...body(set, '1'), code: a.code, seat: a.seat, round: 1 }, { route: 'POST /api/rush/duel/result' })]) assert.deepEqual([r.code, r.body], [503, { error: 'busy' }]); assert.equal(R.postOutcome({ error: 'busy' }), 'keep');
+  w = room(); [a, b] = await lobby(w); for (let i = 0; i < 70; i++) { T += 60e3; await a.poll(); await b.poll(); } assert.equal(a.s.phase ?? a.last.body.error, 'closed', 'a lobby nobody starts doesn\'t stay for ever');
 });
 
 await test('rematch: both must press; fresh puzzles, the same room; a late result of the last round changes nothing on screen; away or gone stops it', async () => {
@@ -278,14 +362,14 @@ await test('limits and bounds: a whole duel at its real pace passes them, two pl
   for (let r = 0; r < 2; r++) { for (let i = 0; i < 400; i++) { T += 500; for (const p of [a, b]) assert.equal((await p.prog('1'.repeat(Math.min(100, i >> 2)))).code, 200); } for (const p of [a, b]) await p.prog('1', { end: true }); if (!r) await go(a, b); }
   let n429 = 0; for (let i = 0; i < 400; i++) if ((await a.poll()).code === 429) n429++; assert.ok(n429 > 100);
   n429 = 0; for (let i = 0; i < 100; i++) if ((await w.call({ op: 'join', code: 'y'.repeat(16), page: 'pagepage', guest: { gid: gid('9') } }, { cap, ip: '9.9.9.9' })).code === 429) n429++; assert.ok(n429 >= 40);
-  n429 = 0; for (let i = 0; i < 15; i++) { if ((await w.call({ op: 'create', page: 'pagepage', guest: { gid: gid('8') } }, { cap, ip: '8.8.8.8' })).code === 429) n429++; } assert.equal(n429, 5);
+  n429 = 0; for (let i = 0; i < 15; i++) { const p = w.player('8', { cap, ip: '8.8.8.8' }); await p.create(); if (p.last.code === 429) n429++; else { assert.equal((await p.create()).code, 200); await p.leave(); } } assert.equal(n429, 5, 'new rooms are counted, coming back to one isn\'t');
   // one player, many rooms: three at most
   const v = room(); for (let i = 0; i < 6; i++) { const p = v.player('a'); await p.create(); const o = v.player('b'); o.page = 'pageb' + i + 'xx'; await v.call({ op: 'join', code: p.code, page: o.page, guest: { gid: gid('' + i) } }); }
   assert.ok([...v.duel.rooms.values()].filter((r) => r.phase !== 'closed').length <= 3);
-  const u = room(); for (let i = 0; i < 520; i++) await u.call({ op: 'create', page: 'pagepage', guest: { gid: (i + 1e6).toString(16).padStart(32, '0') } }); assert.ok(u.duel.rooms.size <= 500);
+  const u = room(); for (let i = 0; i < 520; i++) await u.call({ op: 'create', page: 'pagepage', guest: { gid: (i + 1e6).toString(16).padStart(32, '0') } }, { ip: '3.3.3.' + i }); assert.ok(u.duel.rooms.size <= 500);
   assert.equal((await u.call({ op: 'create', page: 'pagepage', guest: { gid: gid('c') } })).body.error, 'busy'); T += 130e3; assert.equal((await u.call({ op: 'create', page: 'pagepage', guest: { gid: gid('c') } })).code, 200, 'quiet rooms make room');
   // cost
-  const z = room(), ps = []; for (let k = 0; k < 40; k++) { const p = z.player((k % 16).toString(16)); p.id = () => ({ guest: { gid: (k + 5e6).toString(16).padStart(32, '0') } }); await p.create(); ps.push(p); }
+  const z = room(), ps = []; for (let k = 0; k < 40; k++) { const p = z.player((k % 16).toString(16), { ip: '4.4.4.' + k }); p.id = () => ({ guest: { gid: (k + 5e6).toString(16).padStart(32, '0') } }); await p.create(); ps.push(p); }
   z.duel.flush(); const w0 = z.duel.stats().writes, t0 = performance.now(); for (let k = 0; k < 100; k++) for (const p of ps) { T += 1; await p.poll(); }
   const each = (performance.now() - t0) / 4000; assert.equal(z.duel.stats().writes, w0, 'polls write nothing'); assert.ok(each < 0.5, each + ' ms a poll'); console.log(`   (${each.toFixed(3)} ms a poll)`);
   const q = z.player('e'), y = z.player('d'); await q.create(); await y.join(q.code); await q.poll(); await y.poll(); await go(q, y); z.duel.flush(); const w1 = z.duel.stats().writes; for (let k = 0; k < 20; k++) { T += 250; await q.prog('1'); await y.prog('1'); } assert.equal(z.duel.stats().writes, w1); z.duel.flush(); assert.equal(z.duel.stats().writes, w1 + 1, 'one row for a room, every 5 s');
@@ -328,6 +412,7 @@ const http = async (p, b, headers = {}) => { const r = await fetch(S.base + p, {
 await test('the real server: off by default (byte for byte an unknown route); on: a room over HTTP, SIGTERM and SIGKILL in between; nothing of it in the access log', async () => {
   let child = await S.boot(DB);
   const un = await http('/api/nope', {}), off = await http('/api/rush/duel', { op: 'create', page: 'pagepage1', guest: { gid: gid('a') } }); assert.deepEqual([off.status, off.text], [un.status, un.text]);
+  for (const bad of ['[]', '{', 'null']) { const r = await fetch(S.base + '/api/rush/duel', { method: 'POST', body: bad }); assert.deepEqual([r.status, await r.text()], [un.status, un.text], 'off, ' + bad); }
   await S.stop(child); child = await S.boot(DB, { TINUE_CONTEST: '1' });
   const P = (g) => ({ page: 'page' + g.repeat(8), guest: { gid: gid(g) }, n: 0 });
   const A = P('a'), B = P('b'), call = async (p, op, more = {}) => { const r = await http('/api/rush/duel', { op, page: p.page, guest: p.guest, code: p.code, seat: p.seat, n: ++p.n, board: true, rtt: 20, ...(p.s ? { ep: p.s.ep } : {}), ...more }); const b = r.body; if (b.code) { p.s = b; p.code = b.code; } if (b.seat) p.seat = b.seat; return r; };
@@ -348,6 +433,42 @@ await test('the real server: off by default (byte for byte an unknown route); on
   const lines = log.split('\n').filter((l) => l.includes('/api/rush/duel ')); assert.ok(lines.length > 0 && lines.length < 12, 'polls aren\'t logged: ' + lines.length);
   await S.stop(child);
 });
+// The page's own code (public/duel.js) against that server: scripts/lib/duel-client.mjs.
+await test('two pages, public/duel.js itself: back to the duel in the same tab, Ready counts at once; Rematch too; a run offline across go; a dead board whose leave is lost; a board that never loads', async () => {
+  const child = await S.boot(DB, { TINUE_CONTEST: '1' }), all = [], sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let g = 0x500; const mk = (o = {}) => { const c = duelClient({ base: S.base, gid: (++g).toString(16).padStart(32, '0'), ...o }); all.push(c); return c; };
+  const until = async (f, what, ms = 25e3) => { const t = Date.now(); let last; while (Date.now() - t < ms) { if (await f().catch((e) => { last = e; return false; })) return; await sleep(60); } throw new Error('timed out: ' + what + (last ? '\n' + last.stack : '')); };
+  const inLobby = (a, b) => until(async () => { const [x, y] = [await a.state(), await b.state()]; return [x, y].every((z) => z.s?.phase === 'lobby' && z.s.seats.every((s) => s?.board)); }, 'the lobby');
+  const pair = async (oa, ob) => { const a = mk(oa), b = mk(ob), code = await a.create(); await b.open(code); await inLobby(a, b); return [a, b, code]; };
+  const begun = (a, b, n = 0) => until(async () => (await a.state()).began > n && (await b.state()).began > n, 'go', 20e3);
+  try {
+    await Promise.all([
+      (async () => { // back in the same tab
+        const [a, b, code] = await pair(); assert.match((await a.state()).screen, /Most solved wins, then fewer mistakes/); assert.match((await a.state()).screen, /Cancel/); await sleep(6000);
+        await a.leave(); await a.open(code); await sleep(1500); await a.ready(); await b.ready(); const t = Date.now(); await begun(a, b); assert.ok(Date.now() - t < 12e3, 'ready at once: ' + (Date.now() - t));
+        assert.equal((await a.state()).playing, true); await a.solve(2); await b.solve(1); await sleep(4000); await a.end(); await b.end(); await until(async () => /You won/.test((await a.state()).screen), 'the result');
+        assert.equal((await a.state()).playing, false); const t0 = (await a.state()).began; await a.leave(); await a.open(code); await until(async () => /You won/.test((await a.state()).screen), 'the result again'); await sleep(1500); await a.ready(); await b.ready(); await begun(a, b, t0);
+        // and while the other's board is gone, nothing pretends
+        await a.solve(1); await sleep(1500); await a.boardDies(); await until(async () => /Your run ended/.test((await a.state()).screen), 'said'); await b.end(); await until(async () => /You lost/.test((await b.state()).screen), 'b', 8000);
+        await until(async () => { const x = await a.state(); return x.rematch.disabled === true && /LOAD Retry/.test(x.boardLine); }, 'no Rematch without a board'); await a.board({ up: true }); await until(async () => (await a.state()).rematch.disabled === false && (await a.state()).boardLine === '', 'the board came back');
+      })(),
+      (async () => { // a lost leave
+        const [a, b] = await pair(); await a.ready(); await b.ready(); await begun(a, b); await b.solve(3); await sleep(1500); await b.end(); await a.net({ dropLeave: true }); await a.boardDies();
+        await until(async () => /You won/.test((await b.state()).screen) && /Left/.test((await b.state()).screen), 'the result, its leave lost', 8000);
+      })(),
+      (async () => { // a board that never loads: said, with Retry, and the page lives
+        const a = mk({ board: false }), b = mk(), code = await a.create(); await b.open(code); await until(async () => /LOAD Retry/.test((await a.state()).boardLine), 'said'); await sleep(1000); assert.equal((await a.state()).retries, 0);
+        await a.board({ up: true }); await inLobby(a, b); await a.ready(); await b.ready(); await begun(a, b);
+      })(),
+      (async () => { // asleep for a minute in the countdown: too late, and told, not let play for nothing; offline as long: it counts
+        const [a, b] = await pair(), [c, d] = await pair(); await Promise.all([a.ready(), b.ready(), c.ready(), d.ready()]); await until(async () => (await a.state()).counting && (await c.state()).counting, 'the countdown');
+        await c.net({ cut: true }); await a.sleep(72e3); await begun(d, c); await c.solve(10); for (let i = 0; i < 14; i++) { await sleep(5000); if (i === 12) await c.solve(1); }
+        await c.net({ cut: false }); await until(async () => (await d.state()).s.seats[0].run.score === 11 && !(await d.state()).s.seats[0].run.over, 'the run counts', 12e3);
+        await until(async () => /You didn’t start/.test((await a.state()).screen), 'told', 20e3); assert.equal((await a.state()).began, null); await c.end(); await d.end(); await until(async () => /You won/.test((await c.state()).screen), 'won');
+      })(),
+    ]);
+  } finally { for (const c of all) await c.stop(); await S.stop(child); }
+});
 await test('the schema is additive: a database with duels boots under the code before them (git show of main), and solo works there', async () => {
   const old = path.join(dir, 'old'); fs.mkdirSync(old);
   const base = spawnSync('git', ['merge-base', 'HEAD', '775799a7d'], { cwd: ROOT, encoding: 'utf8' }).stdout.trim();
@@ -362,6 +483,11 @@ await test('the page\'s side: solo posts and reads nothing of a duel\'s; duel.js
   assert.match(rush, /if \(s\?\.duel\) \{ if \(!s\.ended && !s\.gone\) s\.duel\.left\(s\); return; \}/);
   assert.doesNotMatch(duel, /Date\.now\(\)[^;]*goAt|rushHistory|rushBest|rushQueue|rushSpares|api\/rush\/(result|run|best|top)/);
   assert.doesNotMatch(duel, /[?&](code|seat|gid)=/, 'nothing in a URL');
+  // (each of these is a fairness or an isolation rule no node test can reach: the browser's, scripts/e2e-duel.mjs)
+  assert.match(rush, /const calm = \(\) => !st\?\.duel && reducedMotion\(\);/); assert.match(rush, /function snapshot\(s\) \{ const b = s && !s\.duel &&/); assert.match(rush, /function morePuzzles\(\) \{\n  if \(!st \|\| st\.duel \|\|/);
+  assert.match(rush, /begin\(puzzles, hooks\) \{[\s\S]{0,200}puzzles: puzzles\.map\(turned\)/); assert.match(rush, /if \(DUEL && DUEL_ARG\.test\(arg/); assert.match(rush, /if \(DUEL\) buildDuel\(\);/); assert.match(rush, /async function startDuel\(\) \{\n  const g = \+\+gen,/);
+  assert.match(rush, /if \(duelMod\?\.playingNow\(\)\) return history\.replaceState/); assert.match(duel, /const link = \(\) => location\.origin \+ K\.base\(\) \+ '#\/rush\/'/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), /\.enter\(\{ frame: board, arg, app: APP \}\)/); assert.match(fs.readFileSync(path.join(ROOT, 'public/api.js'), 'utf8'), /&& path !== '\/api\/rush\/duel'\) reportSlow/);
   assert.deepEqual(R.queueOf([{ t: T, body: { run: 'x.y.z|1' } }], T).length, 1);
 });
 

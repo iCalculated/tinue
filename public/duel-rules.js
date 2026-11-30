@@ -60,7 +60,8 @@ export function stripText(o, now, goAt) {
 export const SAYS = {
   full: 'This duel is full.', gone: 'This duel is over or doesn’t exist.', idle: 'This duel expired.', cancelled: 'The duel was cancelled.',
   off: 'Duels aren’t available right now.', busy: 'Too many duels right now. Try again soon.', fail: 'Couldn’t start a duel. Try again.',
-  elsewhere: 'You’re playing this duel in another tab.', other: 'This duel belongs to another account.',
+  elsewhere: 'You’re playing this duel in another tab.',
+  rounds: 'That’s all the rounds in this duel. Start a new one.',
 };
 // What the last change in the lobby was, as a line there.
-export const noteText = (n) => (!n ? '' : n.k === 'left' ? `${n.name ?? 'Guest'} left.` : n.k === 'lost' ? `${n.name ?? 'Guest'} lost connection. Press Ready to try again.` : n.k === 'empty' ? 'No puzzles to play right now.' : '');
+export const noteText = (n) => (!n ? '' : n.k === 'left' ? `${n.name ?? 'Guest'} left.` : n.k === 'lost' ? `${n.name ?? 'Guest'} lost connection. Press Ready to try again.` : n.k === 'empty' ? 'No puzzles to play right now.' : n.k === 'busy' ? 'Too many duels right now. Try again soon.' : '');

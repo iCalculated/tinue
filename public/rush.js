@@ -175,6 +175,7 @@ export async function enter({ frame: f = null, arg = '', app = '/' } = {}) {
   if (!built) { frame = f; build(); }
   base = app;
   if (DUEL && DUEL_ARG.test(arg || '')) return enterDuel(arg);
+  if (duelMod?.playingNow()) return history.replaceState(history.state, '', '#/rush/' + duelMod.code()); // (the Rush tab or Back in a duel's run: it goes on, as a solo one does)
   if (arg) history.replaceState(history.state, '', '#/rush'); // (no such page here)
   if (duelMod?.code()) leave(); // (the Rush tab: the duel is left)
   if (st && !st.ended) return; // (a re-render of the same page: the run goes on)
@@ -222,12 +223,12 @@ async function enterDuel(code) {
   m.open(code);
 }
 async function startDuel() {
-  const g = gen, b = $('#rush-duel-go'), say = (t) => { if (g !== gen) return; if (b?.isConnected) b.disabled = false; if ($('#rush-err')) $('#rush-err').textContent = t; };
-  b.disabled = true;
+  const g = ++gen, b = $('#rush-duel-go'), go = $('#rush-go'); // (a Start still loading is dropped)
+  b.disabled = true; go.disabled = false; go.textContent = 'Start';
   let r = null;
   try { r = await (await loadDuel()).create(); } catch {}
-  if (g !== gen || (st && !st.ended)) return;
-  if (!r?.code) return say(r?.says || 'Couldn’t start a duel. Try again.');
+  if (g !== gen || (st && !st.ended)) { if (b?.isConnected) b.disabled = false; return; }
+  if (!r?.code) { renderStart(); $('#rush-err').textContent = r?.says || 'Couldn’t start a duel. Try again.'; return; }
   duelMod.show(r);
   location.hash = '#/rush/' + r.code;
 }

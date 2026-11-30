@@ -5,6 +5,8 @@
 //   full      create, copy the link, join, ready, countdown in step, the live strip, finish, result, rematch, back
 //   slow      one side 2 s each way and its wall clock 5 minutes off, reduced motion on the other: each gets a full clock
 //   leave     a player leaves in the countdown: back to waiting; another takes the seat; one closes mid-run; a reload mid-run
+//   nav       off the page and back: the Rush tab mid-run, Duel again after leaving the lobby, Start and then Duel, a hidden tab
+//   board     PTN Ninja never loads (the lobby), or stops answering mid-run (no Rematch until it is back)
 //   restart   the server is restarted mid-run
 //   others    a third player, an unknown link, the switch off (client, then server)
 //   boxes     the board's box is the same with every strip text, at 1280x800, 390x844 and 320x568; the screens at each size
@@ -22,7 +24,7 @@ import { Game } from '../public/shared/tak.js';
 
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const SHOTS = process.argv[2] || null, PORT0 = +(process.env.E2E_PORT || 9581);
-const PHASES = (process.env.E2E_PHASES || 'full,slow,leave,restart,others,boxes').split(',');
+const PHASES = (process.env.E2E_PHASES || 'full,slow,leave,nav,board,restart,others,boxes').split(',');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tinue-e2e-duel-')));
 const SAMPLE = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/rush-sym-sample.json'), 'utf8'));
@@ -48,6 +50,7 @@ async function browser(k, { slow = 0, skew = 0, calm = false, duel = true } = {}
     b.reqs.push(req.url);
     const api = req.url.startsWith('/api/');
     if (api && b.slow) await sleep(b.slow);
+    if (b.hold && req.url.startsWith(b.hold)) await sleep(3000);
     if (b.cut) return res.destroy();
     const up = http.request({ host: '127.0.0.1', port: S.PORT, method: req.method, path: req.url, headers: { ...req.headers, 'accept-encoding': 'identity', host: `127.0.0.1:${S.PORT}` } }, async (r) => {
       const out = []; for await (const c of r) out.push(c);
@@ -71,7 +74,7 @@ async function browser(k, { slow = 0, skew = 0, calm = false, duel = true } = {}
     await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
     const cdp = (method, params = {}) => new Promise((r, j) => { const i = ++id; const to = setTimeout(() => { pend.delete(i); j(new Error('no answer to ' + method)); }, 20e3); pend.set(i, (m) => { clearTimeout(to); m.error ? j(new Error(method + ': ' + m.error.message)) : r(m.result); }); ws.send(JSON.stringify({ id: i, method, params })); });
     ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id) { pend.get(m.id)?.(m); pend.delete(m.id); }
-      else if (m.method === 'Fetch.requestPaused') standin(cdp, m.params).then((done) => done || cdp('Fetch.continueRequest', { requestId: m.params.requestId }).catch(() => {}));
+      else if (m.method === 'Fetch.requestPaused') standin(cdp, m.params, () => b.mode || 'ok').then((done) => done || cdp('Fetch.continueRequest', { requestId: m.params.requestId }).catch(() => {}));
       else if (m.method === 'Runtime.exceptionThrown') b.errors.push(m.params.exceptionDetails?.exception?.description || m.params.exceptionDetails?.text); };
     await cdp('Runtime.enable'); await cdp('Page.enable'); await cdp('Fetch.enable', { patterns: [STANDIN_PATTERN] });
     await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `if (window.top === window) {
@@ -137,16 +140,21 @@ const begun = (b) => b.until(`/^\\d:\\d\\d$/.test(document.querySelector('#rush-
 const ended = (b, ms = RUN_MS + 30e3) => b.until(`!document.querySelector('#rush-duel').classList.contains('hidden')`, 'the end', ms);
 const codeOf = (b) => b.ev(`location.hash.split('/')[2]`);
 async function pair(a, b) {
-  await a.goto('#/rush'); await a.click('#rush-duel-go'); await a.has('Send this link');
+  await newRoom(a);
   await b.goto('#/rush/' + await codeOf(a));
   await a.until(`!!document.querySelector('#duel-ready') && !document.querySelector('#duel-ready').disabled`, 'a ready'); await b.until(`!!document.querySelector('#duel-ready') && !document.querySelector('#duel-ready').disabled`, 'b ready');
+}
+async function newRoom(a) {
+  await a.goto('#/rush'); await a.click('#rush-duel-go'); await a.until(`!!document.querySelector('#duel-leave')`, 'a room');
+  if (await a.ev(`!document.querySelector('#duel-url')`)) { await a.click('#duel-leave'); await a.click('#rush-duel-go'); } // (an earlier step's lobby, its friend still there)
+  await a.has('Send this link');
 }
 const ready2 = async (a, b) => { await a.click('#duel-ready'); await b.click('#duel-ready'); await onRun(a); await onRun(b); };
 const startAt = (b) => b.ev(`(() => { const s = window.__seen; for (let i = s.length - 1; i >= 0; i--) if (/^\\d:\\d\\d$/.test(s[i].t) && /^[1-5]?$/.test(s[i - 1]?.t ?? 'x')) return s[i].at; return null; })()`);
 const solo = () => { const d = new DatabaseSync(DB, { readOnly: true }); const r = ['rush_runs', 'rush_lead', 'attempts'].map((t) => d.prepare('SELECT COUNT(*) n FROM ' + t).get().n); d.close(); return r.join(); };
 
 let ok = 0, failed = 0;
-const step = async (phase, name, fn) => { if (!PHASES.includes(phase)) return; const t = Date.now(); try { await fn(); ok++; console.log('ok', name, `(${((Date.now() - t) / 1000).toFixed(0)} s)`); } catch (e) { failed++; console.error('FAIL', name, '\n', e.stack); for (const b of all) { await b.shot?.('FAIL-' + phase + '-' + b.name).catch(() => {}); console.error(b.name, b.errors?.slice(-3)); } } };
+const step = async (phase, name, fn) => { if (!PHASES.includes(phase)) return; const t = Date.now(); try { await fn(); ok++; console.log('ok', name, `(${((Date.now() - t) / 1000).toFixed(0)} s)`); } catch (e) { failed++; for (const b of all) b.mode = b.hold = b.cut = null; console.error('FAIL', name, '\n', e.stack); for (const b of all) { await b.shot?.('FAIL-' + phase + '-' + b.name).catch(() => {}); console.error(b.name, b.errors?.slice(-3)); } } };
 
 const A = await browser(0), B = await browser(1);
 await step('full', 'a whole duel: link, lobby, countdown in step, live strip, finish, result, rematch, back', async () => {
@@ -221,14 +229,40 @@ await step('leave', 'a leave in the countdown, a close mid-run, a reload mid-run
   // reload: the run ends with the score so far; the page comes back to the duel
   await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(A, 0); const code = await codeOf(A);
   await A.cdp('Page.reload'); await sleep(600); await A.until(`document.readyState === 'complete' && !!document.querySelector('#duel-live')`, 'watching', 15e3); await A.has('You left'); assert.match(await A.text(), /still playing/); assert.equal(await codeOf(A), code); await B2.until(`document.querySelector('#duel-bar').innerText.includes('Left')`, 'left', 8000);
-  await ended(B2, 90e3); await B2.has('You lost'); await A.has('You won'); await A.click('#duel-rematch'); await B2.has('wants a rematch');
+  await ended(B2, 90e3); await B2.has('You lost'); await A.has('You won'); await A.until(`!document.querySelector('#duel-rematch').disabled`, 'Rematch'); await A.click('#duel-rematch'); await B2.has('wants a rematch');
   RUN_MS = 22e3;
+});
+
+await step('nav', 'off the page and back: the run goes on at the Rush tab, Duel again is the same room, Start then Duel is the duel, a hidden tab keeps nothing of solo', async () => {
+  RUN_MS = 40e3; await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(A, 0); const code = await codeOf(A);
+  await A.click('a[href="#/rush"]'); await sleep(800); assert.equal(await codeOf(A), code); assert.ok(await A.ev(`!document.querySelector('#rush-run').classList.contains('hidden') && !document.querySelector('#duel-bar').classList.contains('hidden')`)); await solve(A, 1);
+  await A.ev(`Object.defineProperty(document, 'hidden', { value: true, configurable: true }), Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }), document.dispatchEvent(new Event('visibilitychange')), 1`); await sleep(1500);
+  assert.deepEqual(await A.ev(`['rushQueue', 'rushHistory'].map((k) => localStorage.getItem('tinue.' + k))`), [null, null]); await A.ev(`delete document.hidden, delete document.visibilityState, document.dispatchEvent(new Event('visibilitychange')), 1`);
+  await B2.until(`/2\\s*✓/.test(document.querySelector('#duel-bar').innerText)`, 'still live', 5000); await ended(A, 90e3); await ended(B2, 90e3); await A.has('You won');
+  // the creator goes off from the waiting page; the friend joins; Duel again
+  RUN_MS = 22e3; await A.goto('#/rush'); await A.click('#rush-duel-go'); await A.has('Send this link'); const c2 = await codeOf(A); await A.ev(`location.hash = '#/'`); await B2.goto('#/rush/' + c2); await B2.has('Board ready'); await B2.has('Away', 30e3);
+  await A.ev(`location.hash = '#/rush'`); await A.click('#rush-duel-go'); await A.until(`!!document.querySelector('#duel-ready')`, 'the lobby'); assert.equal(await codeOf(A), c2); await A.until(`!document.querySelector('#duel-ready').disabled`, 'ready'); await ready2(A, B2); await begun(A); await begun(B2); await ended(A); await ended(B2); await A.has('Draw');
+  // Start, then Duel while it loads
+  await A.goto('#/rush'); await A.ev(`localStorage.removeItem('tinue.rushSpares'), 1`); A.hold = '/api/rush/run'; await A.click('#rush-go'); await A.click('#rush-duel-go'); await A.has('Send this link'); await sleep(4500); assert.match(await A.text(), /Send this link/); assert.ok(await A.ev(`document.querySelector('#rush-run').classList.contains('hidden')`)); A.hold = null;
+  await B2.goto('#/rush/' + await codeOf(A)); await A.until(`!!document.querySelector('#duel-ready') && !document.querySelector('#duel-ready').disabled`, 'Ready'); await A.click('#duel-leave'); await B2.has('The duel was cancelled.');
+});
+await step('board', 'a board that never loads is said in the lobby, with Retry; one that dies mid-run ends that run, and Rematch waits for it', async () => {
+  await S.stop(child); await boot(); // (its limits start over: ten new rooms in ten minutes)
+  A.mode = 'never'; await newRoom(A); await B2.goto('#/rush/' + await codeOf(A)); await A.until(`!!document.querySelector('#duel-retry')`, 'Retry', 60e3); await A.shot('11-no-board-1280'); assert.ok(await A.ev(`document.querySelector('#duel-ready').disabled`));
+  A.mode = 'ok'; await A.click('#duel-retry'); await A.until(`!document.querySelector('#duel-ready').disabled`, 'the board', 30e3); assert.ok(!await A.ev(`!!document.querySelector('#duel-retry')`)); await B2.until(`[...document.querySelectorAll('.duel-rows li')][1].innerText.includes('Board ready')`, 'seen');
+  RUN_MS = 60e3; A.mode = 'die:2'; await pair(A, B2); await ready2(A, B2); await A.has('Your run ended', 60e3); A.mode = 'ok'; await B2.until(`document.querySelector('#duel-bar').innerText.includes('Left')`, 'left', 6000); await A.shot('12-board-died-1280');
+  await ended(B2, 90e3); await A.until(`!!document.querySelector('#duel-rematch')`, 'the result'); await A.until(`document.querySelector('#duel-rematch').disabled && !!document.querySelector('#duel-retry')`, 'no Rematch yet', 20e3); await A.shots3('13-board-died-result');
+  await A.click('#duel-retry'); await A.until(`!document.querySelector('#duel-rematch').disabled`, 'back', 30e3); await A.click('#duel-rematch'); await B2.has('wants a rematch'); await B2.click('#duel-rematch'); await begun(A); RUN_MS = 22e3;
 });
 
 await step('restart', 'a restart of the server mid-run, and a cut connection: the runs go on, the result is whole', async () => {
   RUN_MS = 30e3; await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(A, 0);
   await S.stop(child); await sleep(6500); assert.match(await bar(A), /No connection. Your run continues./); await A.shot('5-run-offline-1280'); await solve(B2, 0); await boot();
   await B2.until(`/1\\s*✓/.test(document.querySelector('#duel-bar').innerText)`, 'back', 12e3); await ended(A, 60e3); await ended(B2, 60e3); await A.has('Draw');
+  // the other is cut off, the result meanwhile is provisional, and the run still counts
+  RUN_MS = 60e3; await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(A, 0); await solve(B2, 0, true); await solve(B2, 1, true); await solve(B2, 2, true); B2.cut = false; await sleep(1200); A.cut = true; await ended(B2, 90e3);
+  if (await B2.ev(`!document.querySelector('#duel-rematch')`)) await B2.until(`!!document.querySelector('#duel-rematch')`, 'provisional', 30e3);
+  await B2.has('lost connection. The score may still change.', 30e3); assert.ok(!/Puzzles/.test(await B2.text())); await B2.shot('14-provisional-1280'); A.cut = false; await A.has('You won', 60e3); await B2.has('You lost', 30e3); await B2.has('Puzzles'); RUN_MS = 30e3;
   // the end out of reach: the result waits here and is sent when it can be
   await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(A, 0); await sleep(1500); A.cut = true; await ended(A, 60e3); await A.has('No connection', 15e3);
   assert.equal(await A.ev(`JSON.parse(localStorage.getItem('tinue.duelQueue')).length`), 1); A.cut = false; await A.has('You won', 30e3); await A.until(`localStorage.getItem('tinue.duelQueue') == null`, 'sent', 25e3);
