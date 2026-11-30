@@ -1,0 +1,54 @@
+[Unit]
+Description=puzzle miner: the PlayTak games dump, if it changed
+After=network.target
+ConditionPathExists=!/etc/tinue-miner/OFF
+[Service]
+User=tinue-miner
+Group=tinue-miner
+# IPv4 first: the host's IPv6 route to playtak.com loses packets (40 KB/s against 87 MB/s, 2026-11-29)
+ExecStart=/usr/local/bin/node --no-warnings --dns-result-order=ipv4first /opt/tinue-miner/current/scripts/miner/fetch.mjs --config /etc/tinue-miner/miner.json
+Type=oneshot
+UMask=0027
+Nice=19
+CPUSchedulingPolicy=idle
+CPUWeight=idle
+CPUQuota=100%
+IOSchedulingClass=idle
+IOWeight=1
+OOMScoreAdjust=900
+LimitCORE=0
+MemorySwapMax=0
+TasksMax=64
+TimeoutStartSec=30min
+MemoryMax=512M
+LimitFSIZE=5G
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=localhost link-local multicast
+# names are asked of the network's own resolvers: the local stub is an address denied above
+BindReadOnlyPaths=-/run/systemd/resolve/resolv.conf:/etc/resolv.conf
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+# a refused call answers EPERM, it does not kill; @pkey: V8
+SystemCallFilter=@system-service @pkey
+SystemCallErrorNumber=EPERM
+ReadWritePaths=/var/lib/tinue-miner/raw
+InaccessiblePaths=-/var/lib/tinue-miner/state -/var/lib/tinue-miner/batches -/var/lib/tinue-miner-known -/var/lib/tinue -/var/lib/tinue-backup -/var/lib/tinue-in -/var/lib/tinue-out -/var/lib/tinue-gate -/var/lib/tinue-build -/etc/tinue -/srv/tinue -/srv/tinue-page

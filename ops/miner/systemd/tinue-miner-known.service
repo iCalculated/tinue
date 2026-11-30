@@ -1,0 +1,58 @@
+[Unit]
+Description=puzzle miner: the id and tps of every puzzle, from the newest backup (never the live database)
+ConditionPathExists=!/etc/tinue-miner/OFF
+[Service]
+User=tinue
+Group=tinue
+SupplementaryGroups=
+ExecStart=/usr/local/bin/node --no-warnings /opt/tinue-miner/current/scripts/miner/known.mjs --db /var/lib/tinue-backup/latest.db --out /var/lib/tinue-miner-known/known.tsv
+Type=oneshot
+UMask=0027
+Nice=19
+CPUSchedulingPolicy=idle
+CPUWeight=idle
+CPUQuota=100%
+IOSchedulingClass=idle
+IOWeight=1
+OOMScoreAdjust=900
+LimitCORE=0
+MemorySwapMax=0
+TasksMax=64
+TimeoutStartSec=5min
+MemoryMax=512M
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+# the server has the same uid: without these two, its /proc entry leads around InaccessiblePaths, and it can be signalled
+# (PrivatePIDs: systemd 257)
+PrivateUsers=yes
+PrivatePIDs=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+# a refused call answers EPERM, it does not kill; @pkey: V8
+SystemCallFilter=@system-service @pkey
+SystemCallErrorNumber=EPERM
+ReadWritePaths=/var/lib/tinue-miner-known
+# of the backups the newest alone
+TemporaryFileSystem=/var/lib/tinue-backup:ro
+BindReadOnlyPaths=/var/lib/tinue-backup/latest.db
+InaccessiblePaths=-/var/lib/tinue -/var/lib/tinue-in -/var/lib/tinue-out -/var/lib/tinue-gate -/var/lib/tinue-build -/var/lib/tinue-miner -/etc/tinue -/srv/tinue -/srv/tinue-page
