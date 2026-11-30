@@ -32,7 +32,7 @@ const IDLE_MS = 30 * 60e3, SIT_MS = 60 * 60e3, FRESH_MS = 12e3, REPLACE_MS = 10 
 const DAY = 864e5, MAX_ROOMS = 500, MAX_OPEN = 3, MIN_MARK_MS = 200;
 // What one client can make this store: rounds a room, rooms open and rounds started per address, and sets in all (a set is
 // ~80 KB, SET_CHARS at most).
-export const MAX_ROUNDS = 50, MAX_IP_ROOMS = 20, MAX_IP_STARTS = 120, MAX_SETS = 3000;
+export const MAX_ROUNDS = 50, MAX_IP_ROOMS = 20, MAX_IP_STARTS = 120, MAX_SETS = 1000;
 const BUSY = Symbol('busy');
 const CODE = /^[\w-]{16}$/, PAGE = /^[\w-]{8,24}$/, TOKEN = /^([0-9a-z]{1,12}\.[\w-]{12})\.([\w-]{22})$/, MARKS = /^[01]{0,100}$/;
 const b64 = (n) => crypto.randomBytes(n).toString('base64url');
