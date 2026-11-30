@@ -3,8 +3,8 @@
 // headless Chrome, with the analysis view off (window.TINUE_ANALYSIS held at false) and on (local config.js: true, as every build),
 // on PTN Ninja's board, the only one (a local stand-in, scripts/ninja-standin.html, in place of https://ptn.ninja; the
 // rounds with it off open the page with ?board=tinue, which is ignored).
-// The ↗ is never in the page while the puzzle is on (it carries the solution): not while solving, not after a wrong
-// move; once it is over (solved, missed then solved, the solution shown) there is one ↗ by the step buttons (the view
+// The ↗ is never in the page before the result is sent: not while solving. After a miss, while retrying, it is by the step
+// buttons and opens only the moves found so far (no solution in it); once the puzzle is over (solved, missed then solved, the solution shown) there is one ↗ by the step buttons (the view
 // also has the info row's "PTN Ninja ↗"), at 1280x800 and in the phone's dock at 390x844. Its address is decoded and
 // replayed: the puzzle's position, the line shown, the ply shown (◀ and ▶ move it). Off, nothing else of
 // the analysis view loads (no analysis.css, no candidate chips, no info-row link).
@@ -165,7 +165,7 @@ const statusIs = (s) => ev(`${S}.status`).then((v) => assert.equal(v, s));
 // While the puzzle is on, every 50 ms: the ↗ must never be in the page (sampled across the moves and replies; the
 // status and the page read in one go)
 let watch = null;
-const watchStart = () => { watch = { bad: [] }; const w = watch; (async () => { while (watch === w) { const st = await ev(`(() => { const s = ${S}; return s && s.status !== 'solved' && document.querySelectorAll('a[data-ninja]').length ? s.status : null; })()`).catch(() => null); if (st) w.bad.push(st); await sleep(50); } })(); };
+const watchStart = () => { watch = { bad: [] }; const w = watch; (async () => { while (watch === w) { const st = await ev(`(() => { const s = ${S}; return s && s.status !== 'solved' && !s.resultSent && document.querySelectorAll('a[data-ninja]').length ? s.status : null; })()`).catch(() => null); if (st) w.bad.push(st); await sleep(50); } })(); };
 const watchStop = () => { const w = watch; watch = null; assert.deepEqual(w.bad, [], 'a PTN Ninja link while the puzzle was on'); };
 async function move(mv) {
   const before = await ev(`${S}.moves.length`);
@@ -269,7 +269,10 @@ try {
       await until(ready, 'puzzle ready', 30000);
       watchStart();
       await wrongMove();
-      await noLink(cfg + ' after a wrong move (' + (await ev(`${S}.status`)) + ')');
+      await until(`${S}.status === 'retry' && ${S}.resultSent && !${S}.busy`, 'the miss sent', 15000); await sleep(300);
+      { const l = await ev(`(() => { const s = ${S}, a = [...document.querySelectorAll('a[data-ninja]')]; return { n: a.length, nav: !!a[0]?.closest('#moves .nav'), shown: !!a[0]?.getClientRects().length, moves: s.moves.length, fits: document.documentElement.scrollWidth <= innerWidth }; })()`);
+        assert.deepEqual(l, { n: 1, nav: true, shown: true, moves: 0, fits: true }, cfg + ' after a miss: one ↗ by the step buttons, nothing found yet');
+        await checkHref(cfg + ' after a miss'); await shot(`${tag}-retry.png`); } // (checkHref: its line is exactly the moves played so far)
       await until(`${S}.status === 'retry' || ${S}.status === 'play' || ${S}.status === 'solved'`, 'back to the puzzle', 15000);
       if (await ev(`${S}.status !== 'solved'`)) { await until(`!${S}.busy && !${S}.needsRestore`, 'restored', 15000); await solve(); }
       watchStop();
@@ -297,7 +300,7 @@ try {
         await shot(`${tag}-history.png`);
       }
     }
-    step(cfg + ': no link while solving or after a wrong move; after solved, missed and Solution one ↗ by the step buttons (dock on the phone)' + (prod ? '' : ' and the info row\'s') + ', its PTN replayed to the position at the ply shown (and with a game\'s history: the whole game, the ply counted from its start)');
+    step(cfg + ': no link while solving; after a miss one ↗ with the moves so far only; after solved, missed and Solution one ↗ by the step buttons (dock on the phone)' + (prod ? '' : ' and the info row\'s') + ', its PTN replayed to the position at the ply shown (and with a game\'s history: the whole game, the ply counted from its start)');
   }
   // the Settings page's theme list (opened out as a list box for the picture: a dropdown's own popup isn't in a screenshot)
   await viewOff(true);

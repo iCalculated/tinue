@@ -528,8 +528,9 @@ function gameAt(plies) {
 const enginePos = (plies) => ({ size: S.p.size, komi: S.p.komi || 0, tps: S.hist.length ? null : S.p0.tps, plies: plies.map(S.x.back) });
 const fromEngine = (s, r) => s.x.answer(r);
 
-// PTN Ninja links (the step buttons, and with the analysis view the puzzle's info too; only once the puzzle is over,
-// since they carry its solution): the line on the board, at the position shown. Built from the puzzle, not the board, so
+// PTN Ninja links (the step buttons, and with the analysis view the puzzle's info too): not before the result is in. Once the
+// puzzle is over they carry its line; after a miss, while retrying (missLink), only the game and the moves found so far, never
+// the rest of the solution (Hans, 2026-11-29). The line on the board, at the position shown. Built from the puzzle, not the board, so
 // they are the same on either board. No theme or look rides along: ptn.ninja opened on its own ignores them (it shows
 // that browser's own PTN Ninja look). lz-string (public/vendor) loads on the first puzzle over; until it arrives the
 // links have no href.
@@ -540,8 +541,10 @@ const ninjaHref = () => lz && ninjaUrl({ ptn: ptnFor(shownLine()), ply: S.view ?
 function loadLz() {
   lzLoad ||= import('./vendor/lz-string.js').then((m) => { lz = m.compressToEncodedURIComponent; refreshNinja(); }, () => { lzLoad = null; });
 }
+const missLink = (s) => s.resultSent && (s.status === 'retry' || s.status === 'play'); // a miss, decided and sent; the puzzle goes on
 function refreshNinja() {
-  if (!S || S.placeholder || S.status !== 'solved') return;
+  if (!S || S.placeholder || !(S.status === 'solved' || missLink(S))) return;
+  loadLz();
   const href = ninjaHref();
   if (href) for (const a of document.querySelectorAll('a[data-ninja]')) if (a.href !== href) a.href = href;
 }
@@ -1837,6 +1840,7 @@ function renderAll(mood) {
   vp.classList.toggle('analysis', done); // phones: step buttons only for the review...
   vp.classList.toggle('peek', !done && S.view != null); // ...or to get back after tapping an earlier move
   vp.classList.toggle('docked', docked);
+  vp.classList.toggle('missed', missLink(S)); // phones: ...or after a miss, for the PTN Ninja link beside them
   renderInfo(done);
   renderMoves(docked, delta, focusNext);
   refreshNinja();
@@ -2057,7 +2061,6 @@ function renderInfo(done) {
     showTag();
     const sb = $('#share-link');
     if (sb) sb.onclick = () => sharePuzzle(p);
-    loadLz(); // (for the ↗ by the step buttons)
   }
 
 }
@@ -2148,7 +2151,7 @@ function renderMoves(docked, delta, focusNext) {
   }
   const engSlot = `<div class="eng-slot row">${engineHtml}</div>`;
   const scroller = `<div class="mscroll" role="group" aria-label="Moves"><div class="mtable">${rows}</div></div>`;
-  const nav = `<div class="nav"><button data-step="first" title="Start" aria-label="Start">⏮</button><button data-step="prev" title="Back (←)" aria-label="Back">◀</button><button data-step="next" title="Forward (→)" aria-label="Forward">▶</button><button data-step="last" title="Current position" aria-label="Current position">⏭</button>${S.status === 'solved' ? '<a class="navlink" data-ninja target="_blank" rel="noopener" title="Open this line in PTN Ninja" aria-label="Open this line in PTN Ninja">↗</a>' : ''}${S.view != null ? '<span class="muted">viewing an earlier position</span>' : ''}</div>`;
+  const nav = `<div class="nav"><button data-step="first" title="Start" aria-label="Start">⏮</button><button data-step="prev" title="Back (←)" aria-label="Back">◀</button><button data-step="next" title="Forward (→)" aria-label="Forward">▶</button><button data-step="last" title="Current position" aria-label="Current position">⏭</button>${S.status === 'solved' || missLink(S) ? '<a class="navlink" data-ninja target="_blank" rel="noopener" title="Open this line in PTN Ninja" aria-label="Open this line in PTN Ninja">↗</a>' : ''}${S.view != null ? '<span class="muted">viewing an earlier position</span>' : ''}</div>`;
   mv.innerHTML = docked ? scroller + `<div class="dock"><div class="dock-res">${dockHead}<button class="primary" data-act="next">Next puzzle</button>${dockNote ? `<p>${dockNote}</p>` : ''}</div>${engSlot}${nav}</div>`
     : engSlot + scroller + nav;
   fitDock();

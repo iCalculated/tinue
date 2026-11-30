@@ -315,11 +315,11 @@ await test('the analysis view off (window.TINUE_ANALYSIS false): the one engine 
   // PTN Ninja ↗: the nav button is production's too (Sasha, 2026-11-22), once the puzzle is over and only then (the link
   // carries the solution); the info row's link stays the analysis view's
   const nav = app.match(/const nav = `<div class="nav">[^\n]*/)[0];
-  assert.match(nav, /\$\{S\.status === 'solved' \? '<a class="navlink" data-ninja target="_blank" rel="noopener"/, 'the ↗ in the nav, after the puzzle only');
+  assert.match(nav, /\$\{S\.status === 'solved' \|\| missLink\(S\) \? '<a class="navlink" data-ninja target="_blank" rel="noopener"/, 'the ↗ in the nav, after the puzzle or a sent miss only');
   assert.doesNotMatch(nav, /ANALYSIS/);
   assert.match(app, /\$\{ANALYSIS \? ' · <a data-ninja [^\n]*PTN Ninja ↗<\/a>' : ''\}<\/dd>/, 'off: no PTN Ninja ↗ in the info row');
-  assert.match(app, /\n {4}loadLz\(\); \/\/ \(for the ↗ by the step buttons\)\n/, 'lz-string loads once a puzzle is over, view on or off');
-  assert.match(fn('refreshNinja'), /if \(!S \|\| S\.placeholder \|\| S\.status !== 'solved'\) return;/, 'no href while the puzzle is on');
+  assert.match(app, /const missLink = \(s\) => s\.resultSent && \(s\.status === 'retry' \|\| s\.status === 'play'\);/, 'a miss: only once its result is sent');
+  assert.match(fn('refreshNinja'), /if \(!S \|\| S\.placeholder \|\| !\(S\.status === 'solved' \|\| missLink\(S\)\)\) return;\n  loadLz\(\);/, 'no href, and no lz-string, before the result');
   // the serverAnalyze URL for one line is production's, byte for byte (main's: ?tps=&komi=)
   assert.match(fn('serverAnalyze'), /\/api\/analyze\?tps=\$\{encodeURIComponent\(tps\)\}&komi=\$\{komi\}\$\{lines > 1 \? '&lines=' \+ lines : ''\}/);
   // local development: on; the static build writes it
