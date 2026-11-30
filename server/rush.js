@@ -764,5 +764,6 @@ CREATE INDEX IF NOT EXISTS rush_lead_top ON rush_lead(mode, size, score DESC, ts
     return json(res, 200, { id: Number(id), best, newBest }), true;
   }
 
-  return { handle };
+  // kit: what duels (server/duel.js) share with a run
+  return { handle, kit: { key, pool, runPuzzle, resolve } };
 }

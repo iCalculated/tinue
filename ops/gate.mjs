@@ -17,7 +17,7 @@ import fs from 'node:fs';
 const { GATE_MODE, GATE_STATUS } = process.env, PORT = +(process.env.GATE_PORT || 8641);
 if (!GATE_MODE || !GATE_STATUS) { console.error('gate: set GATE_MODE and GATE_STATUS'); process.exit(2); }
 const MAX_BODY = 2e6, MAX_HOLD = +process.env.GATE_MAX_HOLD || 600e3, MAX_QUEUE = +process.env.GATE_MAX_QUEUE || 500;
-const KEEP = /^\/api\/(?:result|rush\/result)(?:\?|$)/;
+const KEEP = /^\/api\/(?:result|rush\/result|rush\/duel\/result)(?:\?|$)/;
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'expect', 'content-length']);
 let mode = { hold: true }, queue = [], inflight = 0, terms = 0, closing = false;
 

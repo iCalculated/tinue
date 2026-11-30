@@ -24,7 +24,8 @@ remote "mkdir -p $STAGE"
 push --delete --exclude scripts/archive package.json server shared public scripts ops "$HOST":$STAGE/
 push "$STATE/revision.json" "$HOST":/srv/tinue/deploy/revision.json.new
 # TINUE_ORIGINS: the page, and the old site for open tabs, its handoff page and the beta. TINUE_MOVED_FROM empty: both API
-# names are served here. TINUE_HANDOFF_ORIGIN (POST /api/handoff-token): remove it once the old page's handoff is over.
+# names are served here. TINUE_HANDOFF_ORIGIN (POST /api/handoff-token): remove it once the old page's handoff is over. TINUE_CONTEST: Rush duels
+# (server/duel.js); 0 closes them (rooms in progress finish). The page's own switch is the build's (build-static.sh DUEL).
 remote "set -e
   LINKS=$LINKS; MIN_BUILD=$MIN_BUILD; BOOK_VER=$BOOK_VER; JUDGE=$JUDGE; HEALTH_TRIES=30; STAGE=$STAGE"'
   sudo -n rsync -a --delete --chown=root:root --chmod=D755,Fgo-w,Fa+r --exclude /data --exclude /deploy "$HOME/$STAGE/" /srv/tinue/
@@ -43,6 +44,7 @@ TINUE_MOVED_TO=https://api.tinue.me
 TINUE_SYNTAKS=/opt/syntaks/syntaks
 TINUE_SYNTAKS_THREADS=2
 TINUE_HANDOFF_ORIGIN=https://shydrie.xyz
+TINUE_CONTEST=1
 ENV
   W=$(sudo -n sh /srv/tinue/ops/provision.sh --dry-run 2>&1 | grep "provision: write" || true); [ -z "$W" ] || printf "deploy: WARNING not applied yet (run provision.sh on the host):\n%s\n" "$W"
   echo "revision: $(cat /srv/tinue/deploy/revision.json)"

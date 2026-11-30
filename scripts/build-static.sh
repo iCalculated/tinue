@@ -8,6 +8,7 @@
 #   BETA=<label>     marks the build as a beta (a badge with the label, noindex).
 #   ANALYSIS=0       without the analysis view after a puzzle (engine lines, chances, arrows: app.js ANALYSIS). On by
 #                    default, in the production build and the beta alike.
+#   DUEL=1           with Rush duels (public/duel.js). Off by default (the production build); build-beta.sh turns it on.
 #   --dry-run    check the inputs, print every destructive step, write nothing (also DRY_RUN=1)
 #   --all-stubs  rewrite every puzzle page (also STUBS=all); by default the old puzzle/ is kept across the build and
 #                only pages whose content changed are rewritten (scripts/build-stubs.mjs): the same output, fewer writes
@@ -48,7 +49,7 @@ if [ -n "$DRY" ]; then
   [ "$STUBS" = all ] || [ ! -d "$OUT/puzzle" ] || echo "[dry-run] mv $OUT/puzzle $SITE/.tinue-stubs-keep (kept across the rebuild)"
   echo "[dry-run] rm -rf $OUT (all but .git); copy public/, shared/, tiltak/, syntaks/ into it; sed -i the ENGINE hash, preconnect and ?v= stamps"
   [ -z "$DOMAIN" ] || echo "[dry-run] for $SITE_URL: moved/import.js (from $OLD_URL) into $OUT/index.html; write CNAME ($DOMAIN), .nojekyll, 404.html"
-  echo "[dry-run] write $OUT/config.js (API $API, analysis view $([ "${ANALYSIS:-1}" = 1 ] && echo on || echo off)), $OUT/version.json"
+  echo "[dry-run] write $OUT/config.js (API $API, analysis view $([ "${ANALYSIS:-1}" = 1 ] && echo on || echo off), duels $([ "$DUEL" = 1 ] && echo on || echo off)), $OUT/version.json"
   [ "$STUBS" = none ] && { echo "[dry-run] no puzzle pages (STUBS=none)"; exit 0; }
   [ "$STUBS" = all ] || [ ! -d "$OUT/puzzle" ] || echo "[dry-run] mv $SITE/.tinue-stubs-keep $OUT/puzzle"
   [ -d "$OUT/puzzle" ] && [ "$STUBS" != all ] && node --no-warnings scripts/build-stubs.mjs "$OUT" "$SITE_URL" "$API" --dry-run \
@@ -88,6 +89,8 @@ mkdir -p "$OUT" && find "$OUT" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf
 cp public/index.html public/app.js public/api.js public/next.js public/board.js public/board-kit.js public/ninja.js public/board.css public/style.css public/engine.js public/engine-worker.js public/tiltak.js public/playon.js public/playon-copy.js public/defend.js public/freeplay.js public/busy.js public/lines.js public/settings.js public/prefsync.js public/ninja-look.js public/sound.js public/sound-lab.js public/outbox.js public/results.js public/pagesym.js public/rush.js public/rush-rules.js public/rush-look.js public/rush-theme.js public/example-board.js public/syntaks.js public/analysis.js public/og.png public/apple-touch-icon.png public/icon-192.png public/icon-512.png public/icon-maskable-512.png public/manifest.webmanifest "$OUT/"
 # the analysis view and its stylesheet: app.js loads them only when the view is on (ANALYSIS), but names them either way, so they are
 # copied either way (the module check below follows app.js's new URL('./…'))
+# Rush duels: likewise named by rush.js either way, and loaded only when they are on (DUEL)
+cp public/duel.js public/duel-rules.js "$OUT/"
 cp public/analysis.css public/analysis-view.js public/syntaks-analysis.js "$OUT/"
 mkdir -p "$OUT/vendor" && cp public/vendor/* "$OUT/vendor/" # lz-string's compressor (MIT, licence beside it): PTN Ninja links
 mkdir -p "$OUT/tiltak" && cp public/tiltak/worker.js public/tiltak/tiltak_wasm.js public/tiltak/tiltak_wasm_bg.wasm public/tiltak/NOTICE public/tiltak/COPYING "$OUT/tiltak/"
@@ -109,6 +112,8 @@ printf '{"v":%s,"sha":"%s"}\n' "$V" "$SHA" > "$OUT/version.json"
 printf "window.TINUE_BUILD = %s;\n" "$V" >> "$OUT/config.js"
 # The analysis view: on unless ANALYSIS=0, which says off in so many words.
 if [ "${ANALYSIS:-1}" = 1 ]; then printf "window.TINUE_ANALYSIS = true;\n" >> "$OUT/config.js"; else printf "window.TINUE_ANALYSIS = false;\n" >> "$OUT/config.js"; fi
+# Rush duels: off unless DUEL=1 exactly.
+if [ "$DUEL" = 1 ]; then printf "window.TINUE_DUEL = true;\n" >> "$OUT/config.js"; else printf "window.TINUE_DUEL = false;\n" >> "$OUT/config.js"; fi
 # No puzzle pages: the page keeps puzzles on hash routes (app.js STUBS). A beta: its badge, and kept out of search.
 [ "$STUBS" = none ] && printf "window.TINUE_STUBS = false;\n" >> "$OUT/config.js"
 if [ -n "$BETA" ]; then

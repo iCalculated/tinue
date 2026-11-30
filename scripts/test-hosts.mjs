@@ -14,6 +14,7 @@ const { PORT, boot, stop } = testServer(dir);
 const src = fs.readFileSync(path.join(ROOT, 'scripts/deploy-ovh.sh'), 'utf8');
 const ENV = Object.fromEntries(/<<ENV\n([\s\S]*?)\nENV\n/.exec(src)[1].split('\n').map((l) => l.split(/=(.*)/s).slice(0, 2)).filter(([k, v]) => !v.includes('$') && !['PORT', 'HOST', 'TINUE_SYNTAKS'].includes(k)));
 assert.equal(ENV.TINUE_HANDOFF_ORIGIN, 'https://shydrie.xyz');
+assert.equal(ENV.TINUE_CONTEST, '1');
 const req = (host, p, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
   const r = http.request({ host: '127.0.0.1', port: PORT, path: p, method, headers: { host, 'x-forwarded-proto': 'https', ...(body ? { 'content-type': 'application/json' } : {}), ...headers } }, (res) => {
     let s = ''; res.on('data', (d) => (s += d)); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: s, json: () => JSON.parse(s) }));

@@ -87,6 +87,9 @@ test('a real beta build (when the engine binary is here): its own directory, mar
   assert.match(cfg, /window\.TINUE_STUBS = false;/);
   assert.match(cfg, /window\.TINUE_BETA = '[A-Za-z0-9@._\/ -]+';/);
   assert.match(cfg, /^window\.TINUE_ANALYSIS = true;$/m, 'the analysis view, as in every build');
+  assert.deepEqual(cfg.match(/^window\.TINUE_DUEL = .*$/gm), ['window.TINUE_DUEL = true;'], 'duels: the beta only');
+  const ver = JSON.parse(fs.readFileSync(path.join(out, 'version.json'), 'utf8')).v;
+  assert.match(fs.readFileSync(path.join(out, 'rush.js'), 'utf8'), new RegExp(`import\\('\\./duel\\.js\\?v=${ver}'\\)`));
   const html = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
   assert.match(html, /<meta name="robots" content="noindex">/);
   assert.match(html, /src="app\.js\?v=\d+"/);
@@ -104,7 +107,7 @@ test('a real beta build (when the engine binary is here): its own directory, mar
   assert.ok(listed.length > 25 && new Set(listed).size === listed.length, String(listed.length));
   for (const l of listed) assert.ok(l.endsWith('?v=' + v) && fs.existsSync(path.join(out, l.split('?')[0])), l);
   for (const [, f] of app.matchAll(/^import .* from '\.\/([^']+)';/gm)) assert.ok(listed.includes(f + '?v=' + v), f);
-  assert.ok(!listed.some((l) => /^(app|rush|sound-lab)\.js/.test(l)), 'not the page itself, nor what loads on demand');
+  assert.ok(!listed.some((l) => /^(app|rush|sound-lab|duel|duel-rules)\.js/.test(l)), 'not the page itself, nor what loads on demand');
   fs.rmSync(site, { recursive: true });
 });
 
@@ -113,12 +116,15 @@ test('a real production build (no puzzle pages here): the analysis view on, its 
   const said = (a) => sh('build-static.sh', ['--dry-run'], { ...E, ...a }).stdout.match(/analysis view (on|off)/)?.[1];
   assert.deepEqual([said({ ANALYSIS: '' }), said({ ANALYSIS: '1' }), said({ ANALYSIS: '0' })], ['on', 'on', 'off']);
   if (!fs.existsSync(root + 'public/syntaks/syntaks.wasm')) { console.log('   (skipped: no public/syntaks/syntaks.wasm in this checkout)'); fs.rmSync(site, { recursive: true }); return; }
-  for (const [ANALYSIS, want] of [['', 'true'], ['0', 'false']]) {
-    const r = sh('build-static.sh', [], { ...E, ANALYSIS });
+  const duels = (a) => sh('build-static.sh', ['--dry-run'], { ...E, ...a }).stdout.match(/duels (on|off)/)?.[1];
+  assert.deepEqual([undefined, '', '0', '1', 'true', '11', ' 1'].map((DUEL) => duels({ DUEL })), ['off', 'off', 'off', 'on', 'off', 'off', 'off'], 'duels: off unless 1 exactly');
+  for (const [ANALYSIS, want, DUEL, duel] of [['', 'true', '', 'false'], ['0', 'false', 'yes', 'false']]) {
+    const r = sh('build-static.sh', [], { ...E, ANALYSIS, DUEL });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const out = path.join(site, 'tinue'), cfg = fs.readFileSync(path.join(out, 'config.js'), 'utf8');
     assert.deepEqual(cfg.match(/^window\.TINUE_ANALYSIS = \w+;$/gm), [`window.TINUE_ANALYSIS = ${want};`]);
     assert.ok(!/TINUE_BETA/.test(cfg));
+    assert.deepEqual(cfg.match(/^window\.TINUE_DUEL = .*$/gm), [`window.TINUE_DUEL = ${duel};`]);
     for (const f of ['analysis-view.js', 'analysis.js', 'analysis.css', 'syntaks-analysis.js', 'syntaks/worker.js', 'syntaks/analysis-worker.js', 'syntaks/syntaks.wasm', 'syntaks/NOTICE.txt']) assert.ok(fs.statSync(path.join(out, f)).size > 100, f);
     const read = (f) => fs.readFileSync(path.join(out, f), 'utf8'), v = JSON.parse(read('version.json')).v, html = read('index.html');
     assert.match(read('app.js'), new RegExp(`import\\('\\./analysis-view\\.js\\?v=${v}'\\)`));

@@ -1,0 +1,434 @@
+// Duels: two players, one set of 6×6 Rush puzzles, each on their own clock (public/duel.js). Not rated, and kept only in
+// the duel_* tables: no solo table is written here, and no solo route reads these.
+//
+// POST /api/rush/duel          { op: create | join | poll | leave, ... }   (codes, tokens and gids in the body only)
+// POST /api/rush/duel/result   a finished run, as POST /api/rush/result's body, with { code, seat, round }
+// TINUE_CONTEST=1 opens create and join (and new rounds). Off: they are unknown routes; a room in progress goes on and
+// its results are taken.
+//
+// A room is authoritative here. It lives in memory (rooms) and is written to duel_rooms at every transition; progress
+// (what each poll reports) is written at most every FLUSH_MS, for all rooms in one transaction, and at SIGTERM. A poll
+// carries its run's whole progress, so a restart loses nothing that the next poll doesn't bring back.
+//   phase  wait   a seat is empty            load   both ready: the puzzles are out, each page says when it has them
+//          lobby  both seats taken           run    goAt is set: the countdown, then the two runs
+//          closed                            done   both runs are over (Rematch: load again)
+// A seat: { k, player ('u<id>' | 'g<gid>'), page, n, seen, hidden, ready, board, rtt, have, gone, run }. page: the page
+// load that plays it; another page with the same seat is told "elsewhere". run: this round's, { page, began, marks,
+// combo, left, leftAt, paused, over: null | 'done' | 'left', auto, endedAt, final }. marks: "1101", solved or missed in
+// order: the score and the mistakes (a miss ends its puzzle). auto: called left for silence only, so a poll undoes it.
+// Everything in a run is the browser's word: bounded, never judged. duel_results.flags says what looks off; nothing is
+// refused for it, and nothing of it is shown.
+import crypto from 'node:crypto';
+import { GID_RE } from './common.js';
+import { planRun, cleanRun } from './rush.js';
+import { RUSH_MS } from '../public/rush-rules.js';
+
+export const SET_LEN = 100, SET_CHARS = 400e3;
+export const COUNT_MS = 5000; // the countdown both see
+export const LEFT_MS = 20e3; // without a poll: left
+const LOST_MS = 6e3, LOST_HIDDEN_MS = 15e3, FREE_MS = 120e3, LOAD_MS = 15e3, LATE_MS = 60e3, HARD_MS = 20 * 60e3;
+const IDLE_MS = 30 * 60e3, FRESH_MS = 12e3, REPLACE_MS = 10 * 60e3, FLUSH_MS = 5000;
+const DAY = 864e5, MAX_ROOMS = 500, MAX_OPEN = 3, MIN_MARK_MS = 200;
+const CODE = /^[\w-]{16}$/, PAGE = /^[\w-]{8,24}$/, TOKEN = /^([0-9a-z]{1,12}\.[\w-]{12})\.([\w-]{22})$/, MARKS = /^[01]{0,100}$/;
+const b64 = (n) => crypto.randomBytes(n).toString('base64url');
+const ones = (s) => s.split('1').length - 1;
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const num = (v) => (Number.isFinite(v) ? v : 0);
+
+export function createDuel(db, { kit, now = () => Date.now(), on = process.env.TINUE_CONTEST === '1' } = {}) {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS duel_rooms (code TEXT PRIMARY KEY, state TEXT NOT NULL, open INTEGER NOT NULL, played INTEGER NOT NULL, created INTEGER NOT NULL, touched INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS duel_rooms_touched ON duel_rooms(open, touched);
+CREATE TABLE IF NOT EXISTS duel_sets ( -- a round's puzzles as both players got them (frozen)
+  code TEXT NOT NULL, round INTEGER NOT NULL, ts INTEGER NOT NULL, puzzles TEXT NOT NULL, PRIMARY KEY (code, round));
+CREATE INDEX IF NOT EXISTS duel_sets_ts ON duel_sets(ts);
+CREATE TABLE IF NOT EXISTS duel_results (
+  code TEXT NOT NULL, round INTEGER NOT NULL, seat INTEGER NOT NULL,
+  player TEXT NOT NULL,            -- 'u<users.id>' or 'g<gid>'
+  score INTEGER NOT NULL, errors INTEGER NOT NULL, moves INTEGER, best_combo INTEGER, ms INTEGER, paused_ms INTEGER,
+  over TEXT NOT NULL,              -- done | left
+  marks TEXT NOT NULL,             -- "1101": solved or missed, in the set's order
+  puzzle_ms TEXT, env TEXT, build INTEGER,
+  flags TEXT,                      -- what looks off (shape, gap, fast, below, rewrite); never shown, nothing refused
+  go_at INTEGER, began_at INTEGER, played_at INTEGER, ts INTEGER NOT NULL,
+  PRIMARY KEY (code, round, seat));`);
+  const q = {
+    room: db.prepare('SELECT state FROM duel_rooms WHERE code = ?'),
+    put: db.prepare('INSERT OR REPLACE INTO duel_rooms (code, state, open, played, created, touched) VALUES (?,?,?,?,?,?)'),
+    putSet: db.prepare('INSERT OR REPLACE INTO duel_sets (code, round, ts, puzzles) VALUES (?,?,?,?)'),
+    set: db.prepare('SELECT puzzles FROM duel_sets WHERE code = ? AND round = ?'),
+    sets: db.prepare('SELECT puzzles FROM duel_sets WHERE code = ?'),
+    res: db.prepare('SELECT over, played_at FROM duel_results WHERE code = ? AND round = ? AND seat = ?'),
+    putRes: db.prepare(`INSERT OR REPLACE INTO duel_results (code, round, seat, player, score, errors, moves, best_combo, ms, paused_ms, over, marks, puzzle_ms, env, build, flags, go_at, began_at, played_at, ts)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
+    user: db.prepare('SELECT id, name FROM users WHERE id = ?'),
+    stale: db.prepare('SELECT code FROM duel_rooms WHERE open = 1 AND touched < ? LIMIT 200'),
+    dropRooms: db.prepare('DELETE FROM duel_rooms WHERE code IN (SELECT code FROM duel_rooms WHERE open = 0 AND ((played = 0 AND touched < ?) OR touched < ?) LIMIT 200)'),
+    dropSets: db.prepare('DELETE FROM duel_sets WHERE rowid IN (SELECT rowid FROM duel_sets WHERE ts < ? LIMIT 200)'),
+  };
+  const mac = (s) => crypto.createHmac('sha256', kit.key).update(s).digest('base64url').slice(0, 22);
+  const seatToken = (room, i) => { const r = now().toString(36) + '.' + b64(9); return `${r}.${mac(`duel|${r}|${room.code}|${i}|${room.seats[i].k}`)}`; };
+  // the seat a token is for (its index), or -1
+  const seatIndex = (room, tok) => {
+    const m = typeof tok === 'string' && tok.length <= 80 && TOKEN.exec(tok);
+    if (!m) return -1;
+    return room.seats.findIndex((s, i) => s && crypto.timingSafeEqual(Buffer.from(m[2]), Buffer.from(mac(`duel|${m[1]}|${room.code}|${i}|${s.k}`))));
+  };
+
+  // ---------- rooms ----------
+  const rooms = new Map();
+  let writes = 0; // (counted for the tests)
+  // (set: the puzzles, only while they are being handed out; used: ids earlier rounds had; dirty: not written yet)
+  const stateOf = ({ set, used, dirty, ...r }) => JSON.stringify(r);
+  function put(room) { q.put.run(room.code, stateOf(room), room.phase === 'closed' ? 0 : 1, room.played ? 1 : 0, room.created, room.touched); writes++; room.dirty = false; }
+  function save(room) { try { put(room); } catch (e) { room.dirty = true; console.error('duel', e.message); } }
+  function flush() {
+    const list = [...rooms.values()].filter((r) => r.dirty);
+    if (!list.length) return;
+    try {
+      db.exec('BEGIN');
+      try { for (const r of list) put(r); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); for (const r of list) r.dirty = true; throw e; }
+    } catch (e) { console.error('duel flush', e.message); }
+  }
+  function read(code) {
+    const row = q.room.get(code);
+    if (!row) return null;
+    try { return JSON.parse(row.state); } catch { return null; }
+  }
+  function usedOf(room) {
+    if (!room.used) { room.used = new Set(); for (const r of q.sets.all(room.code)) try { for (const p of JSON.parse(r.puzzles)) room.used.add(p.id); } catch {} }
+    return room.used;
+  }
+  // From the database after a restart (or an eviction): its players get the benefit of the doubt, as if just heard from.
+  function load(code) {
+    const room = read(code);
+    if (!room) return null;
+    const t = now();
+    if (room.phase !== 'closed') for (const s of room.seats) if (s && t - room.touched < IDLE_MS) s.seen = t;
+    if (!makeRoom()) return null;
+    rooms.set(code, room);
+    return room;
+  }
+  function makeRoom() {
+    if (rooms.size < MAX_ROOMS) return true;
+    flush();
+    const t = now();
+    for (const r of [...rooms.values()].sort((a, b) => a.touched - b.touched)) {
+      if (rooms.size < MAX_ROOMS) break;
+      if (!r.dirty && (r.phase === 'closed' || t - r.touched > FREE_MS)) rooms.delete(r.code);
+    }
+    return rooms.size < MAX_ROOMS;
+  }
+  const newSeat = (player, page, t) => ({ k: b64(9), player, page, n: 0, seen: t, hidden: false, ready: false, board: false, rtt: 0, have: 0, gone: false, run: null });
+  const phase = (room, p, t) => { room.phase = p; room.since = t; };
+  const unready = (room) => { room.ep++; for (const s of room.seats) if (s) s.ready = false; };
+  function close(room, why, t) { phase(room, 'closed', t); room.why = why; room.set = null; save(room); }
+  function free(room, i, t, k = 'left') {
+    room.note = { k, player: room.seats[i].player };
+    room.seats[i] = null;
+    room.set = null; room.goAt = null;
+    unready(room);
+    for (const s of room.seats) if (s) s.run = null;
+    phase(room, 'wait', t); save(room);
+  }
+
+  // Both ready: a fresh set, frozen as both will get it.
+  function start(room, t) {
+    const used = usedOf(room), draw = (no) => planRun(kit.pool(), 'rush', 0, SET_LEN, no).map((r) => kit.runPuzzle(r.id)).filter(Boolean);
+    let set = draw([...used]);
+    if (set.length < 20) set = draw([]); // (more rounds than the pool has puzzles for)
+    while (set.length > 1 && JSON.stringify(set).length > SET_CHARS) set.length = Math.floor(set.length * 0.8);
+    unready(room);
+    if (!set.length) { room.note = { k: 'empty' }; return save(room); }
+    room.round++; room.note = null; room.goAt = null;
+    q.putSet.run(room.code, room.round, t, JSON.stringify(set)); writes++;
+    for (const p of set) used.add(p.id);
+    room.set = set; room.ids = set.map((p) => p.id);
+    for (const s of room.seats) { s.run = null; s.have = 0; s.gone = false; }
+    phase(room, 'load', t); save(room);
+  }
+  function setOf(room, round) { const r = q.set.get(room.code, round); try { return r ? JSON.parse(r.puzzles) : null; } catch { return null; } }
+
+  const silent = (s, t) => t - s.seen;
+  const waiting = (room) => room.phase === 'lobby' || room.phase === 'done';
+  // Everything time brings about, done when the room is next looked at (a poll, or the tick).
+  function settle(room, t) {
+    if (room.phase === 'closed') return;
+    if (t - room.touched > IDLE_MS || (room.phase === 'wait' && t - room.since > IDLE_MS)) {
+      if (room.phase === 'run') { for (const s of room.seats) if (s?.run && !s.run.over) over(s.run, 'left', t, false); ended(room, t); }
+      return close(room, 'idle', t);
+    }
+    const [a, b] = room.seats;
+    if (room.phase === 'wait' || waiting(room)) for (const s of room.seats) if (s && silent(s, t) > LEFT_MS && (s.ready || s.board)) { s.ready = s.board = false; room.dirty = true; }
+    if (room.phase === 'lobby' && b && silent(b, t) > FREE_MS) return free(room, 1, t);
+    if (room.phase === 'load') {
+      if (a.have === room.round && b.have === room.round) {
+        room.goAt = t + COUNT_MS + Math.round(clamp(1.5 * Math.max(a.rtt, b.rtt) + 600, 600, 5000));
+        for (const s of room.seats) s.run = { page: s.page, began: null, marks: '', combo: 0, left: RUSH_MS, leftAt: room.goAt, paused: false, over: null, auto: false, endedAt: null, final: false };
+        room.set = null; room.played = true;
+        phase(room, 'run', t); return save(room);
+      }
+      if (t - room.since > LOAD_MS) {
+        const who = [a, b].find((s) => s.have !== room.round);
+        room.note = { k: 'lost', player: who.player }; room.set = null;
+        for (const s of room.seats) s.run = null;
+        unready(room); phase(room, 'lobby', t); return save(room);
+      }
+    }
+    if (room.phase === 'run' && t >= room.goAt) {
+      let changed = false;
+      for (const s of room.seats) {
+        const r = s.run;
+        if (r.over === 'done' || (r.over && !r.auto)) continue;
+        // (final: too late to begin, or far past any run; else it is only silence, and a poll undoes it)
+        if ((r.began == null && t > room.goAt + LATE_MS) || t > room.goAt + HARD_MS) { over(r, 'left', t, false); changed = true; }
+        else if (!r.over && silent(s, t) > LEFT_MS) { over(r, 'left', t, true); changed = true; }
+      }
+      if (changed) { ended(room, t); save(room); }
+    }
+  }
+  function over(r, how, t, auto) { if (r.over !== how) r.endedAt = t; r.over = how; r.auto = auto; r.paused = false; }
+  // Both runs over: the round is done, and each has its row (from progress where no result came yet).
+  function ended(room, t) {
+    if (room.phase !== 'run' || room.seats.some((s) => !s?.run?.over)) return;
+    phase(room, 'done', t); room.doneAt = t;
+    room.seats.forEach((s, i) => { if (!s.run.final) row(room, i, {}, t); });
+  }
+  function row(room, i, x, t) {
+    const s = room.seats[i], r = s.run, marks = x.marks ?? r.marks;
+    try {
+      q.putRes.run(room.code, room.round, i, s.player, ones(marks), marks.length - ones(marks), x.moves ?? null, x.combo ?? r.combo, x.ms ?? null, x.paused ?? null, r.over === 'left' && !x.done ? 'left' : 'done', marks,
+        x.puzzleMs ?? null, x.env ?? null, x.build ?? null, x.flags || null, room.goAt, r.began, x.playedAt ?? null, t); writes++;
+    } catch (e) { console.error('duel result', e.message); }
+  }
+
+  // ---------- players ----------
+  const sameAs = (a, b) => !!a && !!b && kit.resolve(a).key === kit.resolve(b).key;
+  const nameOf = (player) => (player[0] === 'u' ? q.user.get(+player.slice(1))?.name ?? null : null);
+  const callerOf = (user, b) => (user ? 'u' + user.id : typeof b.guest?.gid === 'string' && GID_RE.test(b.guest.gid) ? 'g' + b.guest.gid : null);
+  // A seat's own token, whoever is signed in: a guest who has signed in since becomes that account (one player still);
+  // another named account than the seat's is refused.
+  function claim(room, i, user) {
+    const s = room.seats[i];
+    if (!user) return true;
+    const me = 'u' + user.id;
+    if (s.player === me) return true;
+    if (nameOf(s.player) != null) return user.name == null || sameAs(s.player, me);
+    if (!sameAs(room.seats[1 - i]?.player, me)) { s.player = me; room.dirty = true; }
+    return true;
+  }
+
+  // ---------- answers ----------
+  const here = (s, t) => { const d = silent(s, t); return s.gone ? 'gone' : d > LEFT_MS ? 'away' : d > (s.hidden ? LOST_HIDDEN_MS : LOST_MS) ? 'lost' : 'on'; };
+  function view(room, i, page, t) {
+    const both = room.phase === 'done' || (room.phase === 'closed' && room.seats.every((s) => s?.run?.over)), mine = room.seats[i];
+    const out = { now: t, code: room.code, phase: room.phase, round: room.round, ep: room.ep, me: i, ...(on ? {} : { off: true }), ...(room.why ? { why: room.why } : {}),
+      ...(room.note ? { note: { k: room.note.k, ...(room.note.player ? { name: nameOf(room.note.player) } : {}) } } : {}),
+      ...(mine.page !== page ? { elsewhere: true } : {}), ...(room.phase === 'run' ? { goAt: room.goAt } : {}) };
+    out.seats = room.seats.map((s) => s && { name: nameOf(s.player), here: here(s, t), board: s.board, ready: s.ready, ...(s.run ? { run: runView(s.run, both, t) } : {}) });
+    if (both && room.ids) out.ids = room.ids.slice(0, Math.max(...room.seats.map((s) => s.run.marks.length)));
+    if (room.phase === 'load' && mine.page === page && mine.have !== room.round) out.set = (room.set ||= setOf(room, room.round));
+    return out;
+  }
+  const runView = (r, both, t) => ({ began: r.began != null, score: ones(r.marks), errors: r.marks.length - ones(r.marks), paused: r.paused, over: r.over, ...(r.over === 'left' && r.began == null ? { never: true } : {}),
+    left: Math.round(r.over ? r.left : r.paused || r.began == null ? r.left : Math.max(0, r.left - (t - r.leftAt))), ...(both ? { combo: r.combo, marks: r.marks } : {}) });
+
+  // Progress as a page reports it: only its own run's, only ever further along.
+  function progress(room, i, p, page, t) {
+    const s = room.seats[i], r = s.run;
+    if (!p || typeof p !== 'object' || !r || (room.phase !== 'run' && room.phase !== 'done') || p.round !== room.round || page !== r.page || p.began !== true) return;
+    if (r.over === 'done' || (r.over && !r.auto) || t < room.goAt - 5000) return;
+    if (r.began == null && t > room.goAt + LATE_MS) return;
+    if (r.began == null) { r.began = t; r.leftAt = t; }
+    const m = p.marks;
+    if (typeof m === 'string' && MARKS.test(m) && m.length <= room.ids.length && m.length >= r.marks.length && m.length <= Math.max(0, t - room.goAt + 5000) / MIN_MARK_MS) {
+      if (m.startsWith(r.marks)) r.marks = m; else r.rewrite = true;
+    }
+    r.combo = Math.max(r.combo, clamp(Math.round(num(p.combo)), 0, 20000));
+    r.left = Math.round(clamp(num(p.left), 0, HARD_MS)); r.leftAt = t; r.paused = p.paused === true;
+    if (r.over) { r.over = null; r.auto = false; r.endedAt = null; if (room.phase === 'done') { unready(room); phase(room, 'run', t); } } // (it was only quiet)
+    if (p.end === true) over(r, 'done', t, false);
+    room.dirty = true;
+    if (r.over) { ended(room, t); save(room); }
+  }
+
+  // ---------- routes ----------
+  async function handle(req, res, url, route, { user, body, json, refuse, ip }) {
+    if (route === 'POST /api/rush/duel/result') return result(res, { user, body: await body(req), json, refuse, ip });
+    if (route !== 'POST /api/rush/duel') return false;
+    const b = await body(req), t = now(), op = b.op, page = typeof b.page === 'string' && PAGE.test(b.page) ? b.page : null;
+    const bad = (code, error) => (json(res, code, { error }), true);
+    if (op === 'create') {
+      if (!on) return false;
+      const me = callerOf(user, b);
+      if (!me || !page) return bad(400, 'no player');
+      if (refuse('duelnew:' + ip, 30, 600e3) || refuse('duelnew:' + me, 10, 600e3)) return true;
+      const mine = [...rooms.values()].filter((r) => r.phase !== 'closed' && r.seats.some((s) => s && !s.gone && sameAs(s.player, me)));
+      for (const r of mine) settle(r, t);
+      let room = mine.find((r) => r.phase === 'wait');
+      if (!room) {
+        const open = mine.filter((r) => r.phase !== 'closed').sort((a, c) => a.touched - c.touched);
+        if (open.length >= MAX_OPEN) { const old = open.find((r) => r.phase === 'done' || r.phase === 'lobby'); if (!old) return bad(429, 'busy'); close(old, 'idle', t); }
+        if (!makeRoom()) return bad(503, 'busy');
+        room = { code: b64(12), round: 0, ep: 0, phase: 'wait', since: t, goAt: null, seats: [newSeat(me, page, t), null], created: t, touched: t, played: false, note: null };
+        rooms.set(room.code, room); save(room);
+      }
+      const i = room.seats.findIndex((s) => s && sameAs(s.player, me)), s = room.seats[i];
+      s.page = page; s.n = 0; s.seen = room.touched = t; s.hidden = false;
+      return json(res, 200, { seat: seatToken(room, i), ...view(room, i, page, t) }), true;
+    }
+    if (!['join', 'poll', 'leave'].includes(op)) return on ? bad(400, 'op') : false;
+    // A code not in memory costs a lookup: those are counted (a room known here never is).
+    const code = typeof b.code === 'string' && CODE.test(b.code) ? b.code : null;
+    let room = code && rooms.get(code);
+    if (!room) {
+      if (!on && typeof b.seat !== 'string') return false;
+      if (refuse('dueljoin:' + ip, 60, 60e3)) return true;
+      room = code && load(code);
+      if (!room) return on ? bad(404, 'gone') : false;
+    }
+    settle(room, t);
+    let i = seatIndex(room, b.seat);
+    if (i >= 0 && !claim(room, i, user)) i = -1;
+
+    if (op === 'join') {
+      if (!on && i < 0) return false;
+      if (refuse('dueljoin:' + ip, 60, 60e3)) return true;
+      const me = callerOf(user, b);
+      if (!page || (i < 0 && !me)) return bad(400, 'no player');
+      if (i < 0) i = room.seats.findIndex((s) => s && sameAs(s.player, me));
+      if (room.phase === 'closed') return i >= 0 && room.played ? (json(res, 200, { seat: seatToken(room, i), ...view(room, i, page, t) }), true) : bad(404, 'gone');
+      if (i < 0) {
+        i = room.seats.findIndex((s) => !s);
+        if (i < 0) return bad(409, 'full');
+        room.seats[i] = newSeat(me, page, t); room.note = null;
+        if (room.seats.every(Boolean)) { unready(room); phase(room, 'lobby', t); }
+        room.touched = t; save(room);
+      } else {
+        const s = room.seats[i], busy = (room.phase === 'load' || room.phase === 'run') && !s.run?.over;
+        if (!busy || s.page === page) { if (s.page !== page) { s.page = page; s.n = 0; s.ready = s.board = false; } s.seen = room.touched = t; s.hidden = false; if (s.gone) { s.gone = false; save(room); } }
+      }
+      return json(res, 200, { seat: seatToken(room, i), ...view(room, i, page, t) }), true;
+    }
+
+    if (i < 0) { if (refuse('dueljoin:' + ip, 60, 60e3)) return true; return room.phase === 'closed' ? bad(404, room.why === 'cancelled' ? 'cancelled' : 'gone') : bad(403, 'seat'); }
+    if (refuse('duelpoll:' + room.code + i, 240, 60e3)) return true;
+    const s = room.seats[i];
+    if (!page) return bad(400, 'page');
+
+    if (op === 'leave') {
+      if (s.page !== page && s.run?.page !== page) return json(res, 200, { ok: true }), true;
+      if (room.phase === 'wait' || (room.phase === 'lobby' && i === 0)) close(room, 'cancelled', t);
+      else if (room.phase === 'lobby' || room.phase === 'load' || (room.phase === 'run' && t < room.goAt && s.run.began == null)) free(room, i, t);
+      else if (room.phase === 'run') {
+        progress(room, i, b.p, page, t);
+        if (s.run.over !== 'done') over(s.run, 'left', t, false);
+        ended(room, t); save(room);
+      } else if (room.phase === 'done') { s.gone = true; s.ready = false; save(room); }
+      return json(res, 200, { ok: true }), true;
+    }
+
+    // poll. Another page than the seat's: told so, unless that one has gone quiet and isn't in the middle of a run.
+    if (s.page !== page) {
+      const busy = (room.phase === 'load' || room.phase === 'run') && !s.run?.over;
+      if (!busy && silent(s, t) > LOST_MS) { s.page = page; s.n = 0; s.ready = s.board = false; }
+    }
+    if (s.page === page && room.phase !== 'closed') {
+      const n = Number.isInteger(b.n) ? b.n : 0;
+      s.seen = t; s.gone = false;
+      if (t - room.touched > 60e3) room.dirty = true;
+      room.touched = t;
+      if (n > s.n) { // (a delayed poll says nothing about now)
+        s.n = n; s.hidden = b.hidden === true; s.board = b.board === true;
+        if (Number.isFinite(b.rtt)) s.rtt = clamp(Math.round(b.rtt), 0, 10e3);
+        if (waiting(room) && b.ep === room.ep && typeof b.ready === 'boolean') s.ready = b.ready && s.board;
+        if (room.phase === 'load' && b.have === room.round) s.have = room.round;
+      }
+      progress(room, i, b.p, page, t);
+      if (room.phase === 'load') settle(room, t);
+      else if (waiting(room) && on && room.seats.every((x) => x && x.ready && !x.hidden && !x.gone && silent(x, t) < FRESH_MS)) start(room, t);
+    }
+    res.quiet = true; // (server.js: no access-log line; one a second per player would rotate it away)
+    return json(res, 200, view(room, i, page, t)), true;
+  }
+
+  // A finished run. Whatever is off about it is flagged, never refused: only an unknown room, seat or round is (its
+  // puzzles are kept 2 days).
+  function result(res, { user, body: b, json, refuse, ip }) {
+    const bad = () => (json(res, 400, { error: 'bad run' }), true), t = now();
+    const code = typeof b.code === 'string' && CODE.test(b.code) ? b.code : null;
+    let room = code && rooms.get(code);
+    if (!room) { if (refuse('dueljoin:' + ip, 60, 60e3)) return true; room = code && load(code); }
+    if (!room) return bad();
+    settle(room, t);
+    const i = seatIndex(room, b.seat);
+    if (i < 0) { if (refuse('dueljoin:' + ip, 60, 60e3)) return true; return bad(); }
+    if (refuse('duelres:' + room.code + i, 20, 600e3)) return true;
+    const round = b.round;
+    if (!Number.isInteger(round) || round < 1 || round > room.round) return bad();
+    const had = q.res.get(room.code, round, i);
+    if (had?.over === 'done' && had.played_at != null) return json(res, 200, { id: round }), true; // (sent before)
+    const now_ = round === room.round, s = room.seats[i], r = now_ ? s.run : null;
+    if (now_ && (!r || r.began == null && t < room.goAt)) return bad(); // (no run of it was started)
+    const set = setOf(room, round);
+    if (!set) return bad();
+    const ids = set.map((p) => p.id), byId = new Map(set.map((p) => [p.id, p]));
+    let clean = null;
+    try { clean = cleanRun({ ...b, mode: 'rush', size: 6, abandoned: undefined }, (id) => byId.has(id), ids, (id) => byId.get(id)); } catch {}
+    const flags = [];
+    const list = clean ? clean.rows : lenient(b.puzzles, ids);
+    const marks = list.filter((x) => !x.unfinished).map((x) => (x.solved ? '1' : '0')).join('');
+    if (!clean) flags.push('shape');
+    if (list.some((x, k) => x.id !== ids[k])) flags.push('gap');
+    const prior = r?.marks ?? '';
+    if (prior && !marks.startsWith(prior)) flags.push(ones(marks) < ones(prior) ? 'below' : 'rewrite');
+    if (r?.rewrite && !flags.includes('rewrite')) flags.push('rewrite');
+    if (clean && now_ && t < room.goAt + (clean.ms - clean.paused) - 5000) flags.push('fast');
+    const x = { done: true, marks: !clean && prior.length > marks.length ? prior : marks, combo: clean ? clean.bestCombo : r?.combo ?? 0, moves: clean?.moves, ms: clean?.ms, paused: clean?.paused,
+      puzzleMs: JSON.stringify(list.map((p) => p.ms)), env: clean ? JSON.stringify(clean.env) : null, build: clean?.build || null, flags: flags.join(','), playedAt: Math.min(t, Math.round(num(clean?.playedAt ?? t))) };
+    if (!now_) { // an earlier round's, late: its row only
+      db.prepare(`UPDATE duel_results SET over = 'done', marks = ?, score = ?, errors = ?, moves = ?, best_combo = ?, ms = ?, paused_ms = ?, puzzle_ms = ?, env = ?, build = ?, flags = ?, played_at = ?, ts = ? WHERE code = ? AND round = ? AND seat = ?`)
+        .run(x.marks, ones(x.marks), x.marks.length - ones(x.marks), x.moves ?? null, x.combo, x.ms ?? null, x.paused ?? null, x.puzzleMs, x.env, x.build, x.flags || null, x.playedAt, t, room.code, round, i);
+      return json(res, 200, { id: round }), true;
+    }
+    // Shown too, in place of "left", unless the player said they were leaving or the round was over long ago.
+    const shown = !r.over || r.over === 'done' || (r.auto && (room.phase === 'run' || t - (room.doneAt ?? t) < REPLACE_MS));
+    if (shown) { if (r.began == null) r.began = t; r.marks = x.marks; r.combo = x.combo; r.final = true; over(r, 'done', t, false); r.left = 0; }
+    row(room, i, shown ? x : { ...x, done: false }, t);
+    ended(room, t); save(room);
+    return json(res, 200, { id: round }), true;
+  }
+  // What can be read of a result whose shape was off: its puzzles, in the set's order.
+  function lenient(puzzles, ids) {
+    const out = [];
+    let at = -1;
+    for (const p of Array.isArray(puzzles) ? puzzles.slice(0, ids.length) : []) {
+      const k = ids.indexOf(p?.id, at + 1);
+      if (k < 0 || typeof p.solved !== 'boolean') break;
+      at = k; out.push({ id: p.id, solved: p.solved, unfinished: p.unfinished === true, ms: clamp(Math.round(num(p.ms)), 0, 3600e3) });
+    }
+    return out;
+  }
+
+  // ---------- housekeeping ----------
+  function sweep() {
+    const t = now();
+    for (const { code } of q.stale.all(t - IDLE_MS)) {
+      const room = rooms.get(code) || read(code);
+      if (room) { settle(room, t); if (room.phase !== 'closed') close(room, 'idle', t); }
+    }
+    q.dropRooms.run(t - DAY, t - 30 * DAY);
+    q.dropSets.run(t - 2 * DAY);
+  }
+  let ticks = 0;
+  function tick() {
+    const t = now();
+    for (const r of rooms.values()) settle(r, t);
+    flush();
+    for (const r of [...rooms.values()]) if (!r.dirty && (r.phase === 'closed' ? t - r.since > 60e3 : t - r.touched > 600e3)) rooms.delete(r.code);
+    if (ticks++ % 720 === 12) sweep();
+  }
+  const timer = setInterval(() => { try { tick(); } catch (e) { console.error('duel tick', e.message); } }, FLUSH_MS);
+  timer.unref();
+  return { handle, flush, tick, sweep, rooms, stop: () => clearInterval(timer), stats: () => ({ rooms: rooms.size, writes }) };
+}

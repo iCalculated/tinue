@@ -70,6 +70,11 @@ await start();
   assert.equal(a.got.filter((x) => x.url === '/kill').length, 1, 'never retried');
   console.log('pass: ok (headers, host, bodies, 304, HEAD; an upstream failure is a dropped socket, sent once)');
 }
+{ // (a result's routes, a duel's too; its polls are not)
+  const KEEP = new RegExp(/const KEEP = \/(.*)\/;/.exec(fs.readFileSync(new URL('../ops/gate.mjs', import.meta.url), 'utf8'))[1]);
+  for (const u of ['/api/result', '/api/rush/result', '/api/rush/duel/result', '/api/result?b=1']) assert.match(u, KEEP);
+  for (const u of ['/api/rush/duel', '/api/rush/duel/results', '/api/rush/run']) assert.doesNotMatch(u, KEEP);
+}
 { // hold waits for what was sent before it; then everything goes to the new upstream, in order, once
   const before = call('/slow'); await wait(150);
   fs.writeFileSync(MODE, 'hold\n'); gate.kill('SIGUSR2');

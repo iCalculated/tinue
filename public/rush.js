@@ -33,7 +33,9 @@ export const LOCK_MS = 250;
 // Input opens when the intro ends (it outlasts LOCK_MS, which it replaces); the Rush clock runs on meanwhile, as on
 // Lichess. With reduced motion there is no wait and no slide: the position appears with the move tinted.
 const INTRO_WAIT = 100, INTRO_MS = 400;
-const calm = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+// (a duel has one timing for both players, reduced motion or not: these are waits, and nothing more moves for them)
+const calm = () => !st?.duel && reducedMotion();
+const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 // A run has its pages in memory before it needs them: right after the first, the next is fetched until NEED puzzles are
 // in hand (two pages: more than a strong Rush), then one more whenever MORE_AT are left (a long Streak). The run never
 // waits on them: if none came, it ends when it runs out.
@@ -46,6 +48,11 @@ const MODE = {
   rush: { name: 'Rush', desc: '3 minutes. A mistake costs 10 seconds.' },
   streak: { name: 'Streak', desc: 'No clock. One mistake ends it. One skip.' },
 };
+
+// Rush duels (duel.js, loaded only when one is opened or its result waits to be sent). A build switch: off, nothing of it
+// loads or shows, and a duel's link is the ordinary Rush page.
+const DUEL = window.TINUE_DUEL === true, DUEL_ARG = /^[\w-]{16}$/;
+let duelMod = null, duelLoading = null, base = '/'; // base: the app's own path (app.js APP), for a duel's link
 
 let view = null, board = null, built = false;
 // The puzzle page's NinjaBoard (app.js hands it over), whose frame each run borrows (ninja.js lend).
@@ -117,7 +124,18 @@ function build() {
   // Back from the back/forward cache after pagehide sent the run: it ends here, not toward a post refused as a repeat.
   window.addEventListener('pageshow', (e) => { if (e.persisted && st?.gone && !st.ended) endRun(); });
   built = true;
+  if (DUEL) buildDuel();
 }
+// What a duel adds to the page: its lobby and result, and the other player's strip over the board.
+function buildDuel() {
+  const sec = document.createElement('section'), bar = document.createElement('div');
+  sec.className = 'rush-duel hidden'; sec.id = 'rush-duel';
+  bar.className = 'duel-bar hidden'; bar.id = 'duel-bar'; bar.setAttribute('aria-hidden', 'true');
+  view.append(sec);
+  $('#rush-board-wrap').before(bar);
+  if (read('duelQueue').length) loadDuel().catch(() => {}); // (sends them)
+}
+const loadDuel = () => (duelMod ? Promise.resolve(duelMod) : duelLoading ||= import('./duel.js').then((m) => { m.mount(duelKit); return (duelMod = m); }).catch((e) => { duelLoading = null; throw e; }));
 
 // PTN Ninja's frame took the focus (a tap on its board, or the board handing it the keyboard): the page isn't away. As on
 // the puzzle page (app.js), a move waiting for Confirm keeps the keyboard: Esc cancels, Enter confirms.
@@ -150,11 +168,15 @@ function boardMissing() {
   board.whenUp().then(() => { if (g === gen && !(st && !st.ended) && err.isConnected && err.classList.contains('board')) { err.textContent = ''; err.classList.remove('board'); } });
 }
 
-const section = (id) => { for (const s of ['rush-start', 'rush-run', 'rush-end']) $('#' + s).classList.toggle('hidden', s !== id); };
+const section = (id) => { for (const s of ['rush-start', 'rush-run', 'rush-end', ...(DUEL ? ['rush-duel'] : [])]) $('#' + s).classList.toggle('hidden', s !== id); };
 
 // ---------- start screen ----------
-export async function enter({ frame: f = null } = {}) {
+export async function enter({ frame: f = null, arg = '', app = '/' } = {}) {
   if (!built) { frame = f; build(); }
+  base = app;
+  if (DUEL && DUEL_ARG.test(arg || '')) return enterDuel(arg);
+  if (arg) history.replaceState(history.state, '', '#/rush'); // (no such page here)
+  if (duelMod?.code()) leave(); // (the Rush tab: the duel is left)
   if (st && !st.ended) return; // (a re-render of the same page: the run goes on)
   st = null;
   if (backToEnd()) return;
@@ -186,6 +208,30 @@ function backToEnd() {
   return true;
 }
 
+// #/rush/<code>: a duel's page. The one on screen goes on; anything else here (a run too) is left for it.
+async function enterDuel(code) {
+  if (duelMod?.code() === code) return;
+  leave();
+  const g = gen;
+  section('rush-duel');
+  $('#rush-duel').innerHTML = '<h1 tabindex="-1">Duel</h1><p class="muted">Loading…</p>';
+  let m = null;
+  try { m = await loadDuel(); } catch {}
+  if (g !== gen) return;
+  if (!m) { $('#rush-duel').innerHTML = '<h1 tabindex="-1">Duel</h1><p class="rush-err" role="status">Couldn’t load this page. Reload to try again.</p>'; return; }
+  m.open(code);
+}
+async function startDuel() {
+  const g = gen, b = $('#rush-duel-go'), say = (t) => { if (g !== gen) return; if (b?.isConnected) b.disabled = false; if ($('#rush-err')) $('#rush-err').textContent = t; };
+  b.disabled = true;
+  let r = null;
+  try { r = await (await loadDuel()).create(); } catch {}
+  if (g !== gen || (st && !st.ended)) return;
+  if (!r?.code) return say(r?.says || 'Couldn’t start a duel. Try again.');
+  duelMod.show(r);
+  location.hash = '#/rush/' + r.code;
+}
+
 async function renderStart() {
   closeLook();
   note(null);
@@ -195,7 +241,8 @@ async function renderStart() {
     <div class="rush-modes" role="group" aria-label="Mode">${Object.entries(MODE).map(([k, m]) =>
       `<button type="button" aria-pressed="${k === mode}" class="rush-mode${k === mode ? ' on' : ''}" data-mode="${k}"><b>${m.name}</b><span>${m.desc}</span></button>`).join('')}</div>
     <div class="rush-row">
-      <button type="button" class="primary rush-go" id="rush-go">Start</button>
+      <button type="button" class="primary rush-go" id="rush-go">Start</button>${DUEL && mode === 'rush' ? `
+      <button type="button" class="rush-duel-go" id="rush-duel-go">Duel</button>` : ''}
     </div>
     <p class="rush-err" id="rush-err" role="status"></p>
     <p class="muted rush-small">6×6, getting harder. Not rated.</p>
@@ -207,6 +254,7 @@ async function renderStart() {
     view.querySelector(`[data-mode="${opts.mode}"]`)?.focus(); // (the cards were redrawn: focus stays on the one pressed)
   };
   $('#rush-go').onclick = startRun;
+  if ($('#rush-duel-go')) $('#rush-duel-go').onclick = startDuel;
   renderRecent();
   flushQueue().then(topUp); // (the queue first: a post is worth more than a spare)
   const g = gen;
@@ -273,6 +321,7 @@ const abandonedBody = (s) => {
   return b && { ...b, run: s.token, pages: s.pages, ...(s.who ? {} : { guest: { gid: guestId() } }) };
 };
 function abandon(s, keepalive = false) {
+  if (s?.duel) { if (!s.ended && !s.gone) s.duel.left(s); return; } // (a duel's, told to its room)
   if (!s || s.ended || s.gone || !R.canAbandon(s.run, s.cur)) return;
   const body = abandonedBody(s);
   if (!body) return; // (a Rush timed out before finishing a puzzle: nothing to send)
@@ -280,7 +329,7 @@ function abandon(s, keepalive = false) {
   enqueue(body, s.who);
   if (R.who(token) === s.who) api('/api/rush/result', body, { quiet: true, keepalive }).then((r) => { if (R.postOutcome(r) !== 'keep') unqueue(body.run); }).catch(() => {});
 }
-function snapshot(s) { const b = s && !s.ended && !s.gone && R.canAbandon(s.run, s.cur) && abandonedBody(s); if (b) { s.snap = true; enqueue(b, s.who, true); } }
+function snapshot(s) { const b = s && !s.duel && !s.ended && !s.gone && R.canAbandon(s.run, s.cur) && abandonedBody(s); if (b) { s.snap = true; enqueue(b, s.who, true); } }
 function unsnapshot(s) { if (s?.snap && !s.gone) { s.snap = false; unqueue(s.token); } }
 async function flushQueue() {
   if (flushing || navigator.onLine === false) return;
@@ -360,6 +409,13 @@ async function startRun() {
   st = { who: R.who(token), run: R.newRun(mode), puzzles: got.puzzles.map(turned), idx: -1, cur: null, more: null, timer: null, ended: false, g, inputs: new Set(),
     env: { confirm: confirmOn(store.get('prefs', {})), calm: calm(), width: R.widthClass(innerWidth) },
     token: got.token, pages: [...got.pages] };
+  openRun(mode);
+  nextPuzzle();
+  morePuzzles();
+  topUp(); // the spare just used, or the first, is replaced in the background
+}
+// The run screen, set for a run about to start. keep: the board is on it already (a duel's countdown).
+function openRun(mode, keep = false) {
   section('rush-run');
   const runEl = $('#rush-run');
   runEl.tabIndex = -1; runEl.focus({ preventScroll: true }); // (Start is hidden now: focus would fall to the body)
@@ -376,12 +432,44 @@ async function startRun() {
   $('#rush-skip').classList.toggle('hidden', mode !== 'streak');
   $('#rush-skip').disabled = false; $('#rush-skip').textContent = 'Skip';
   $('#rush-confirm').hidden = !confirmOn(store.get('prefs', {}));
-  if (mode === 'rush') st.timer = setInterval(tick, 100);
-  board.giveBack(); board.borrow(R.SIZE); // (the frame over the board now shown)
-  nextPuzzle();
-  morePuzzles();
-  topUp(); // the spare just used, or the first, is replaced in the background
+  if (mode === 'rush' && st) st.timer = setInterval(tick, 100);
+  if (!keep) { board.giveBack(); board.borrow(R.SIZE); } // (the frame over the board now shown)
 }
+
+// ---------- duels: what duel.js gets of this page ----------
+const duelKit = { $, esc, R, api, store, gid: guestId, section, SAYS, flash, say,
+  token: () => token,
+  base: () => base,
+  frameReady: () => board.frameReady(),
+  frameUp: () => board.frameUp,
+  retry: () => board.retry(),
+  borrowed: () => board.borrowed,
+  // The run screen before go: an empty board that takes nothing.
+  async showRun() {
+    st = null;
+    for (const t of ['score', 'combo-n', 'combo-next', 'note']) $('#rush-' + t).textContent = { score: '0', 'combo-n': 'Combo 0' }[t] ?? '';
+    $('#rush-combo-fill').style.width = '0'; $('#rush-turn').classList.remove('white', 'black', 'flip'); $('#rush-giveup').classList.add('hidden');
+    openRun('rush');
+    await board.ui({ disableBoard: true });
+    await board.load(buildPTN({ size: R.SIZE }));
+  },
+  // Go: an ordinary Rush run on these puzzles, its clock running from now. hooks: { progress(s), left(s), ended(s, rec) }.
+  begin(puzzles, hooks) {
+    const g = ++gen;
+    st = { who: R.who(token), run: R.newRun('rush'), puzzles: puzzles.map(turned), idx: -1, cur: null, more: null, timer: null, ended: false, g, inputs: new Set(),
+      env: { confirm: confirmOn(store.get('prefs', {})), calm: reducedMotion(), width: R.widthClass(innerWidth) }, token: null, pages: [], duel: hooks };
+    openRun('rush', true);
+    R.startClock(st.run, performance.now());
+    nextPuzzle();
+    return st;
+  },
+  result: (s) => ({ ...R.resultBody(s.run, +window.TINUE_BUILD || 0, envOf(s)), playedAt: R.playedAtOf(s.run.endedAt, performance.now(), Date.now()) }),
+  // The clock had run out already when the page was left: the run as it ended.
+  timedOut(s) { if (!R.expired(s.run, performance.now())) return false; R.closeOpen(s.run, s.cur); return true; },
+  // The board goes back; nothing of a run is left here.
+  end() { if (st?.duel) { clearInterval(st.timer); st = null; dropHeld(); } board.ui({ disableBoard: true }); board.giveBack(); },
+  home() { if (location.hash === '#/rush') renderStart(); else location.hash = '#/rush'; },
+};
 
 // Each puzzle of a run is shown under one of the board's 8 symmetries, picked here at random (shared/sym.js), so a
 // remembered picture doesn't give the answer away. The run works in that orientation throughout (the board, the
@@ -389,7 +477,7 @@ async function startRun() {
 const turned = (p) => SYM.orient(p, SYM.pick());
 
 function morePuzzles() {
-  if (!st || st.ended || st.more || (st.puzzles.length >= NEED && st.puzzles.length - st.idx > MORE_AT)) return;
+  if (!st || st.duel || st.ended || st.more || (st.puzzles.length >= NEED && st.puzzles.length - st.idx > MORE_AT)) return;
   const s = st, ids = s.puzzles.map((p) => p.id).join(',');
   s.more = api(`/api/rush/run?mode=${s.run.mode}&size=${R.SIZE}&run=${encodeURIComponent(s.token)}&start=${s.puzzles.length}&exclude=${ids}`, null, { quiet: true })
     .then((r) => {
@@ -753,6 +841,7 @@ function done(solved, now, wrong = null, a = null) {
   // Before mark(), whose clock may cross ten seconds here (a miss's penalty): the warning then waits for wrongAt.
   if (solved) s.goodAt = performance.now() + sound.verdict('rushGood', 45, 55); else s.wrongAt = performance.now() + sound.verdict('wrong', 80, 130);
   mark(solved, c.gained || 0, a);
+  s.duel?.progress(s);
   if (s.run.over) return endRun(wrong, !!a?.po);
   nextPuzzle();
 }
@@ -900,6 +989,7 @@ async function endRun(wrong = null, played = false) {
   if (!wrong && !s.gone && !s.boardDown) sound.later('rushEnd', Math.max(0, (s.wrongAt ?? -1e9) + 250 - performance.now(), (s.goodAt ?? -1e9) + 80 - performance.now()));
   await new Promise((r) => setTimeout(r, END_BEAT_MS));
   if (wrong && !s.gone && st === s) sound.play('rushEnd');
+  if (s.duel) { if (st === s) { board.giveBack(); st = null; } return s.duel.ended(s); } // (a duel's is kept by its room only)
   if (s.gone !== 'left' && !s.boardDown) saveRun(rec); // kept whether or not the post below succeeds (a run left unfinished isn't one)
   if (st === s) board.giveBack();
   if (st === s) showEnd(rec, s);
@@ -1071,4 +1161,5 @@ export function leave() {
   if (st?.cur?.adj) stopAdj(st.cur, 'left');
   if (st) { clearInterval(st.timer); st = null; dropHeld(); board?.ui({ disableBoard: true }); }
   board?.giveBack();
+  duelMod?.leave();
 }

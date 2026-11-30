@@ -21,6 +21,7 @@ import { initBook } from './book.js';
 import { createMoveApi } from './move.js';
 import { createShadow } from './shadow.js';
 import { createRush } from './rush.js';
+import { createDuel } from './duel.js';
 import { addSettingsColumn, cleanSettings, mergeSettings, readSettings, MAX_BYTES } from './settings.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -131,6 +132,7 @@ const moveApi = createMoveApi(db, { mintKeyFile: path.join(path.dirname(DB_PATH)
 // field, so the page sends nothing. Not advertised in decide mode: a C2 page must not post there (D1b decides that).
 const JUDGE_FIELD = moveApi.mode === 'shadow' || moveApi.mode === 'veto' ? { judge: 'shadow' } : {};
 const rush = createRush(db, { now: () => now() }); // Rush and Streak (server/rush.js): their own tables and routes, never rated
+const duel = createDuel(db, { kit: rush.kit, now: () => now() }); // live Rush duels (server/duel.js): their own tables and routes; TINUE_CONTEST=1 opens them
 const shadow = createShadow(db); // S3: re-judges legacy rated misses later, off the request path (server/shadow.js); TINUE_JUDGE=off (default): does nothing
 const LOG_KINDS = new Set(['ok', 'slow', 'miss', 'view', 'hint', 'po']);
 // A result's move log: at most LOG_MAX entries (64 until 2026-11-21; a play-out has no move cap now and logs the
@@ -837,6 +839,7 @@ async function api(req, res, url) {
     out: (r, g) => legalIn(g, r.best) && ({ move: g.canon(r.best), mate: r.mate, winProb: r.winProb, side: r.side, depth: r.depth, ms: r.ms, ...(r.cached ? { cached: true } : {}) }) });
 
   if (route === 'GET /api/stats') return json(res, 200, stats());
+  if (await duel.handle(req, res, url, route, { user, body, json, refuse: (...limit) => refuse(res, ...limit), ip: ip(req) })) return;
   if (await rush.handle(req, res, url, route, { user, body, json, refuse: (...limit) => refuse(res, ...limit), ip: ip(req) })) return;
 
   return json(res, 404, { error: 'unknown route' });
@@ -897,6 +900,7 @@ const server = http.createServer(async (req, res) => {
   if (stopping) res.setHeader('connection', 'close');
   const t0 = process.hrtime.bigint();
   res.on('finish', () => {
+    if (res.quiet) return; // (an answered duel poll, one a second per player: server/duel.js)
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
     // With the /api/move routes on, a nonce= in any query string is blanked (a nonce is a capability; it goes in a header).
     const u = moveApi.routes.size ? (req.url || '').replace(/([?&;]nonce=)[^&;#]*/gi, '$1-') : req.url || '';
@@ -952,6 +956,7 @@ function shutdown() {
     if (done) return;
     done = true;
     setTimeout(() => { // the last access-log lines are written asynchronously
+      duel.flush(); // (the polls' progress since its last write)
       checkpoint();
       try { db.close(); } catch (e) { console.error('close', e.message); }
       console.log('tinue stopped');
