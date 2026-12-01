@@ -23,7 +23,7 @@ import crypto from 'node:crypto';
 import { GID_RE } from './common.js';
 import { planRun, cleanRun } from './rush.js';
 import { RUSH_MS } from '../public/rush-rules.js';
-import { cleanTiming, clockMax, endOf } from '../public/duel-rules.js';
+import { cleanTiming, clockMax, endOf, gainsOf } from '../public/duel-rules.js';
 
 export const SET_LEN = 100, SET_CHARS = 400e3;
 export const COUNT_MS = 5000; // the countdown both see
@@ -217,7 +217,7 @@ CREATE TABLE IF NOT EXISTS duel_results (
     }
   }
   // A finished run's timing has an end: the page's own, or what the room can tell.
-  function sealed(room, r) { if (r.timing && r.timing.e == null) r.timing.e = endOf(r.timing, Math.max(0, r.endedAt - room.goAt)); }
+  function sealed(room, r, at = r.endedAt) { if (r.timing && r.timing.e == null) r.timing.e = endOf(r.timing, Math.max(0, at - room.goAt)); }
   function over(r, how, t, auto) { if (r.over !== how) r.endedAt = t; r.over = how; r.auto = auto; r.paused = false; }
   // Both runs over: the round is done, and each has its row (from progress where no result came yet).
   function ended(room, t) {
@@ -256,7 +256,8 @@ CREATE TABLE IF NOT EXISTS duel_results (
   // ---------- answers ----------
   // A run called left for silence that may still be going, out of reach: the clock it last had, and a minute for bonuses
   // and engine pauses. Until then a result is provisional, without the marks and the puzzles.
-  const maybeOn = (room, r, t) => r.over === 'left' && r.auto && t < (r.began == null ? room.goAt + LATE_MS + RUSH_MS : r.leftAt + r.left) + 60e3;
+  const couldEnd = (room, r) => (r.began == null ? room.goAt + LATE_MS + RUSH_MS : r.leftAt + r.left) + 60e3;
+  const maybeOn = (room, r, t) => r.over === 'left' && r.auto && t < couldEnd(room, r);
   const here = (s, t) => { const d = silent(s, t); return s.gone ? 'gone' : d > LEFT_MS ? 'away' : d > (s.hidden ? LOST_HIDDEN_MS : LOST_MS) ? 'lost' : 'on'; };
   function view(room, i, page, t, pics = null) {
     const ended = room.phase === 'done' || (room.phase === 'closed' && room.seats.every((s) => s?.run?.over)), mine = room.seats[i];
@@ -463,11 +464,20 @@ CREATE TABLE IF NOT EXISTS duel_results (
     }
     // Shown too, in place of "left", unless the player said they were leaving or the round was over long ago.
     const shown = !r.over || r.over === 'done' || (r.auto && (room.phase === 'run' || t - (room.doneAt ?? t) < REPLACE_MS));
-    if (shown) { if (r.began == null) r.began = t; if (x.marks.length <= can) { const end = r.over === 'done' ? r.endedAt : t; r.timing = cleanTiming(b.timing, x.marks, end - room.goAt + 5000) ?? (r.marks === x.marks ? r.timing : null); r.marks = x.marks; r.combo = x.combo; } r.final = true; over(r, 'done', t, false); sealed(room, r); r.left = 0; }
+    if (shown) { const at = r.over === 'left' ? Math.min(t, couldEnd(room, r)) : r.endedAt ?? t; if (r.began == null) r.began = t; if (x.marks.length <= can) { r.timing = late(room, r, b.timing, x.marks, t) ?? (r.marks === x.marks ? r.timing : null); r.marks = x.marks; r.combo = x.combo; } r.final = true; over(r, 'done', t, false); sealed(room, r, at); r.left = 0; }
     else r.stored = true; // (kept as posted: not written over when the round ends)
     row(room, i, shown ? x : { ...x, done: false }, t);
     ended(room, t); save(room);
     return json(res, 200, { id: round }), true;
+  }
+  // A result's timing: nothing in it is past the run's end; of a run called left for silence, past when it can have ended
+  // (what it earned out of reach is added to the clock it last had).
+  function late(room, r, timing, marks, t) {
+    const tm = cleanTiming(timing, marks, (r.over === 'done' ? r.endedAt : t) - room.goAt + 5000);
+    if (!tm || r.over !== 'left') return tm;
+    const top = couldEnd(room, r) - room.goAt + gainsOf(tm, r.marks.length);
+    if ((tm.t.at(-1)?.[0] ?? tm.s) > top) return null;
+    return { ...tm, e: tm.e == null ? null : Math.min(tm.e, Math.floor(top)) };
   }
   // What can be read of a result whose shape was off: its puzzles, in the set's order.
   function lenient(puzzles, ids) {

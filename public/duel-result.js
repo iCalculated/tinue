@@ -14,7 +14,7 @@ export function resultView(K) {
   let W = 608, boxes = [[], []], els = [[], []], tab = [0, 0]; // the lanes as drawn: px, the blocks, each lane's tab stop
   let hot = null; // the block shown: { k: lane, i: puzzle, by: 'mouse' | 'key' | 'touch' }
   let card = -1, open = -1, from = null; // the card pointed at; the puzzle in the dialog; the block it was opened from
-  let shown = null, touch = false, pressed = false, quiet = false, at = null, down = null, showP = 0;
+  let shown = null, touch = false, pressed = false, quiet = false, at = null, down = null, showP = 0, tapX = 0;
   const off = new AbortController(), on = (el, k, f, o = {}) => el.addEventListener(k, f, { signal: off.signal, passive: true, ...o });
 
   // ---------- drawn ----------
@@ -22,16 +22,18 @@ export function resultView(K) {
   function update(x) {
     const s = JSON.stringify([x.runs.map((r) => [r.marks, r.over, r.timing, r.never, r.score, r.errors, r.combo]), x.names, x.puzzles.map((p) => [p.id, p.tps, p.wrong, p.played])]);
     if (s === sig) return;
-    const act = document.activeElement, li = act?.closest?.('.rush-card'), bl = act?.closest?.('.duel-lane i'), was = hot;
+    const act = document.activeElement, li = act?.closest?.('.rush-card'), bl = act?.closest?.('.duel-lane i'), was = hot, wasCard = card, more = act?.id === 'duel-pop-b';
     sig = s; d = x; L = D.lanesOf(...x.runs);
     quiet = true;
     drawLanes();
     drawCards();
+    card = d.puzzles[wasCard] ? wasCard : -1; // (the cards are others now: the one that was pointed at, or had the focus, still does)
     if (bl) block(bl)?.focus({ preventScroll: true });
     else if (li) $(`#duel-cards .rush-card[data-i="${li.dataset.i}"] ${act.tagName === 'A' ? 'a' : '.rush-res'}`)?.focus({ preventScroll: true });
     quiet = false;
     hot = was && L?.lanes[was.k].blocks[was.i] ? was : null; shown = null;
     mark(); panel();
+    if (more) $('#duel-pop-b')?.focus({ preventScroll: true });
   }
   const block = (i) => els[+i.dataset.k][+i.dataset.i];
   function drawLanes() {
@@ -132,7 +134,9 @@ export function resultView(K) {
     const b = els[hot.k][hot.i]?.getBoundingClientRect?.(), a = $('#duel-lanes').getBoundingClientRect?.(), z = $('#duel-lane-1').getBoundingClientRect?.();
     if (!b || !a || !z) return el.classList.remove('hidden');
     const vw = document.documentElement.clientWidth, vh = window.innerHeight, mid = b.left + b.width / 2;
-    const p = pin ? D.panelAt({ top: 0, bottom: 0 }, mid, vw, 9999, pic(hot.i)) : D.panelAt({ top: a.top, bottom: z.bottom }, mid, vw, vh, pic(hot.i));
+    // (pinned: under the lanes, scrolled to; as large as leaves the lanes on the screen with it, but never too small to see)
+    const span = a.bottom - $('#duel-lane-0').getBoundingClientRect().top;
+    const p = pin ? D.panelAt({ top: 0, bottom: span }, mid, vw, Math.max(vh, span + 160), pic(hot.i), 52) : D.panelAt({ top: a.top, bottom: z.bottom }, mid, vw, vh, pic(hot.i));
     el.classList.toggle('hidden', !p);
     if (!p) return;
     el.classList.toggle('row', p.row); el.classList.toggle('nopic', !p.pic);
@@ -159,6 +163,7 @@ export function resultView(K) {
       const k = +l.id.slice(-1), r = l.getBoundingClientRect(), i = D.blockAt(boxes[k], (e.clientX - r.left) * W / r.width, slack);
       return i < 0 ? null : { k, i };
     };
+    const top = (k) => $('#duel-lane-' + k).getBoundingClientRect();
     const pinned = () => hot?.by === 'touch';
     el.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'touch') return;
@@ -167,7 +172,9 @@ export function resultView(K) {
       at = p;
       if (e.target.closest?.('.duel-pop')) return;
       const h = hit(e, MOUSE_PX);
-      if (h) point(h.k, h.i, 'mouse'); else if (hot?.by === 'mouse') hide();
+      if (h) return point(h.k, h.i, 'mouse');
+      if (hot?.by === 'mouse' && !e.target.closest?.('.duel-lane') && e.clientY >= top(0).bottom - 1 && e.clientY <= top(1).top + 1) return; // (from one lane to the other)
+      if (hot?.by === 'mouse') hide();
     });
     el.addEventListener('pointerleave', (e) => { at = null; if (e.pointerType !== 'touch' && hot?.by === 'mouse') hide(); });
     el.addEventListener('pointerdown', (e) => { touch = e.pointerType === 'touch'; pressed = true; });
@@ -176,7 +183,8 @@ export function resultView(K) {
       const h = hit(e, touch ? TOUCH_PX : MOUSE_PX);
       if (!h) { if (pinned()) hide(); return; }
       if (!touch) return enlarge(h.k, h.i);
-      if (pinned() && hot.k === h.k && hot.i === h.i) return hide();
+      if (pinned() && hot.k === h.k && (hot.i === h.i || boxes[h.k][hot.i].w < 8 && Math.abs(e.clientX - tapX) < 8)) return hide(); // (a finger can't find a thin one twice)
+      tapX = e.clientX;
       tabStop(h.k, h.i);
       point(h.k, h.i, 'touch');
       $('#duel-pop')?.scrollIntoView?.({ block: 'nearest' });
@@ -185,8 +193,8 @@ export function resultView(K) {
       const b = e.target.closest?.('.duel-lane i');
       if (!b) return;
       const k = +b.dataset.k, i = +b.dataset.i;
-      if (pressed) return; // (a press says the rest itself)
       tabStop(k, i);
+      if (pressed) return; // (a press says the rest itself)
       if (!quiet && open < 0) { el.querySelectorAll('.duel-lane')[k]?.scrollIntoView?.({ block: 'nearest' }); point(k, i, 'key'); }
     });
     el.addEventListener('focusout', () => { if (hot?.by === 'key') hide(); });

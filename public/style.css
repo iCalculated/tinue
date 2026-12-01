@@ -689,7 +689,7 @@ table.t.hist tr.day th { background: var(--bg3); color: var(--fg); padding: 5px 
 .duel-pr .fast { color: var(--fg-hi); font-weight: 700; }
 .duel-pr .good { color: var(--good); }
 .duel-pr .bad { color: var(--bad); }
-.duel-prs { margin: 0 0 10px; font-size: var(--fs-sm); max-width: 380px; display: grid; gap: 4px; }
+.duel-prs { margin: 0 0 10px; font-size: var(--fs-sm); display: grid; gap: 4px; }
 .duel-px:not(.sr-only) { grid-column: 2 / -1; color: var(--muted); font-size: var(--fs-xs); }
 @media (max-width: 600px) {
   .duel-vs b { font-size: 50px; }

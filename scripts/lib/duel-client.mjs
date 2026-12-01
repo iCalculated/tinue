@@ -30,10 +30,10 @@ if (!isMainThread && W?.duel) {
   Object.defineProperty(globalThis, 'navigator', { value: { onLine: true }, configurable: true });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), store = {};
   const net = { up: W.up || 0, down: W.down || 0, cut: false, dropLeave: false }, board = { up: W.board !== false };
-  let s = null, asks = [], cardsDrawn = 0, refreshed = 0, section = null, run = null, hooks = null, began = null, counting = false, retries = 0, given = null;
+  let s = null, asks = [], cardsDrawn = 0, refreshed = 0, section = null, run = null, last = [], hooks = null, began = null, counting = false, retries = 0, given = null;
   const K = { $, R, esc: (x) => x, token: () => null, gid: () => W.gid, section: (x) => { section = x; }, SAYS: { stopped: 'STOPPED', load: 'LOAD' }, flash() {}, say() {}, base: () => '/beta/', home() {},
     frameReady: async () => board.up, frameUp: () => board.up, retry() { retries++; }, borrowed: () => true, showRun: async () => { counting = true; },
-    card: (rec, i, o) => `[${i + 1} ${rec.puzzles[i].tps ? 'picture' : 'no picture'} ${rec.puzzles[i].played ?? rec.puzzles[i].wrong ?? ''} ${o.res(i)} | ${o.extra(i)}]`, lookBack: () => { cardsDrawn++; return Object.assign(() => {}, { refresh() { refreshed++; } }); },
+    card: (rec, i, o) => (last = rec.puzzles) && `[${i + 1} ${rec.puzzles[i].tps ? 'picture' : 'no picture'} ${rec.puzzles[i].played ?? rec.puzzles[i].wrong ?? ''} ${o.res(i)} | ${o.extra(i)}]`, lookBack: () => { cardsDrawn++; return Object.assign(() => {}, { refresh() { refreshed++; } }); },
     pic: () => 'picture', paintTheme() {}, sec: (ms) => (ms / 1000).toFixed(1) + 's',
     store: { get: (k, d) => store[k] ?? d, set: (k, v) => { store[k] = v; }, del: (k) => { delete store[k]; } },
     begin(puzzles, h) { began = performance.timeOrigin + performance.now(); hooks = h; given = puzzles; run = { run: R.newRun('rush'), puzzles }; R.startClock(run.run, performance.now()); return run; },
@@ -46,6 +46,7 @@ if (!isMainThread && W?.duel) {
       const r = await (await fetch(W.base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
       await sleep(net.down);
       if (net.cut) throw new TypeError('network');
+      if (net.noTps && r.pics) delete r.pics[0].tps;
       if (r.phase) s = r;
       return r;
     } };
@@ -58,12 +59,12 @@ if (!isMainThread && W?.duel) {
     ready: () => $(s?.phase === 'done' ? '#duel-rematch' : '#duel-ready').onclick(),
     net: (x) => { Object.assign(net, x); }, board: (x) => { Object.assign(board, x); }, hide: (h) => { document.hidden = h; listen.doc.visibilitychange(); },
     sleep: (ms) => { document.hidden = true; listen.doc.visibilitychange(); setTimeout(() => { freeze(ms); document.hidden = false; listen.doc.visibilitychange(); }, 50); },
-    solve: (n) => { for (let i = 0; i < n; i++) { const p = given[run.run.results.length]; R.correct(run.run, 1); R.finish(run.run, { id: p.id, rating: p.rating, solved: true, ms: 1000, mv: [], sym: 0, clock: R.timeLeft(run.run, performance.now()), combo: run.run.combo }); hooks.progress(run); } },
+    solve: async (n) => { for (let i = 0; i < n; i++) { if (i) await sleep(300); const p = given[run.run.results.length]; R.correct(run.run, 1); R.finish(run.run, { id: p.id, rating: p.rating, solved: true, ms: 1000, mv: [], sym: 0, clock: R.timeLeft(run.run, performance.now()), combo: run.run.combo }); hooks.progress(run); } },
     end: () => { R.end(run.run, performance.now()); run.ended = true; hooks.ended(run); },
     miss: () => { const p = given[run.run.results.length]; R.wrong(run.run, performance.now()); R.finish(run.run, { id: p.id, rating: p.rating, solved: false, ms: 1000, mv: [], sym: 0, wrong: 'a1', at: [], clock: R.timeLeft(run.run, performance.now()), combo: 0 }); hooks.progress(run); },
-    tab: () => Object.values(ss), forget: () => { delete ss['tinue.duelRun']; },
+    tab: () => Object.values(ss), forget: () => { delete ss['tinue.duelRun']; }, rewriteRec: (x) => { ss['tinue.duelRun'] = JSON.stringify({ ...JSON.parse(ss['tinue.duelRun']), ...x }); },
     boardDies: () => { const x = run; board.up = false; x.boardDown = true; hooks.left(x); R.end(x.run, performance.now()); x.ended = true; hooks.ended(x); },
-    state: () => ({ s, section, began, counting, retries, playing: D.playingNow?.(), running: !!run, screen: tags(page.replace(/<h1[^>]*id="duel-h".*?<\/h1>/, $('#duel-h').textContent) + ['notes', 'vs', 'run', 'cards'].map((k) => $('#duel-' + k).innerHTML).join(' ')), drawn: drawn.n, asks, refreshed, vs: $('#duel-vs').innerHTML, lanes: $('#duel-run').innerHTML, read: $('#duel-run').innerHTML.split('class="duel-read"').slice(1).map((x) => tags('<i ' + x.split('</div>')[0])), cards: tags($('#duel-cards').innerHTML), html: $('#rush-duel').innerHTML, wait: $('#duel-wait').textContent, ready: $('#duel-ready').textContent, rematch: { text: $('#duel-rematch').textContent, disabled: $('#duel-rematch').disabled }, boardLine: tags($('#duel-board').innerHTML), live: tags($('#duel-live').innerHTML) }),
+    state: () => ({ s, section, began, counting, retries, playing: D.playingNow?.(), running: !!run, screen: tags(page.replace(/<h1[^>]*id="duel-h".*?<\/h1>/, $('#duel-h').textContent) + ['notes', 'vs', 'run', 'cards'].map((k) => $('#duel-' + k).innerHTML).join(' ')), drawn: drawn.n, asks, refreshed, puzzles: last, vs: $('#duel-vs').innerHTML, lanes: $('#duel-run').innerHTML, read: $('#duel-run').innerHTML.split('class="duel-read"').slice(1).map((x) => tags('<i ' + x.split('</div>')[0])), cards: tags($('#duel-cards').innerHTML), html: $('#rush-duel').innerHTML, wait: $('#duel-wait').textContent, ready: $('#duel-ready').textContent, rematch: { text: $('#duel-rematch').textContent, disabled: $('#duel-rematch').disabled }, boardLine: tags($('#duel-board').innerHTML), live: tags($('#duel-live').innerHTML) }),
   };
   parentPort.on('message', async ({ id, c, a }) => { try { parentPort.postMessage({ id, r: await cmds[c](...a) }); } catch (e) { parentPort.postMessage({ id, e: e.stack }); } });
 }

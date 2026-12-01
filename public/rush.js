@@ -1130,7 +1130,7 @@ function lookBack(rec, o = null) {
   };
   // (Previous or Next turned off at the end of the run: the focus moves to the other, not out of the dialog)
   const go = (d) => { const i = at + d; if (i < 0 || i >= n) return; show(i); (d < 0 ? (i ? $(`#${P}-prev`) : $(`#${P}-next`)) : (i < n - 1 ? $(`#${P}-next`) : $(`#${P}-prev`)))?.focus(); };
-  dlg.addEventListener('close', () => { const b = btn(at), to = o?.back?.(at); b?.setAttribute('aria-expanded', 'false'); at = -1; (to ?? b)?.focus(); if (noted()?.dlg && !leaving) note({ ...noted(), dlg: false }); });
+  dlg.addEventListener('close', () => { const b = btn(at), to = o?.back?.(at); b?.setAttribute('aria-expanded', 'false'); at = -1; (to ?? b)?.focus(); if (!o && noted()?.dlg && !leaving) note({ ...noted(), dlg: false }); });
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }); // (the backdrop)
   dlg.addEventListener('keydown', (e) => {
     if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.target.closest?.('a')) return;

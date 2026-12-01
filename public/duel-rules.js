@@ -64,6 +64,8 @@ export function stripText(o, now, goAt) {
 // (engine pauses included: the lanes are in real time). ends: performance.now() at each finish; go: the same clock's.
 export const TIMING_MAX = 20 * 60e3; // server/duel.js HARD_MS: no run is longer
 const MOVES_MAX = 60; // a puzzle's own moves at the very most
+const MIN_MS = 200; // the least a puzzle takes (its board takes no input for rush.js LOCK_MS; server/rush.js MIN_PLAY_MS)
+const SLACK_MS = 60e3; // past its clock a run may go on: an engine's pauses, the bonuses on the puzzle it ended on
 // The most a clock can show after n puzzles (a bonus is 1 s a move at most).
 export const clockMax = (n) => Math.min(TIMING_MAX, RUSH_MS + 10e3 * (n + 1));
 export function timingOf(results, ends, { go, began, end = null }) {
@@ -73,8 +75,11 @@ export function timingOf(results, ends, { go, began, end = null }) {
   return { s: ms(began), t, e: end == null ? null : Math.max(ms(end), t.at(-1)?.[0] ?? ms(began)) };
 }
 const gained = (from, to) => { let b = 0; for (let c = from + 1; c <= to; c++) b += bonusAt(c); return b; };
+// The bonuses a (clean) timing's puzzles from the n-th on earned: what they can put a run past an earlier clock.
+export const gainsOf = (tm, n) => tm.t.slice(n).reduce((b, [, , c], k) => b + gained(c ? tm.t[n + k - 1]?.[2] ?? 0 : 0, c), 0);
 // Such a timing read back (the server's check, and the page's): whole numbers, one row a mark, times that only go forward and
-// none past max, a combo that grows with a solve and is 0 at a miss, a clock no higher than the bonuses make it. Else null.
+// none past max, no puzzle quicker than one can be, a combo that grows with a solve and is 0 at a miss, a clock no higher than the bonuses make it. Else null.
+// An end is kept no later than the clock at the last puzzle allows (and SLACK_MS).
 export function cleanTiming(x, marks, max = TIMING_MAX) {
   const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi, top = Math.min(max, TIMING_MAX);
   if (!x || typeof x !== 'object' || typeof marks !== 'string' || !Array.isArray(x.t) || x.t.length !== marks.length || marks.length > 100 || !int(x.s, 0, top)) return null;
@@ -84,12 +89,12 @@ export function cleanTiming(x, marks, max = TIMING_MAX) {
     const row = x.t[i];
     if (!Array.isArray(row) || row.length !== 3) return null;
     const ok = marks[i] === '1', [a, clock, c] = row;
-    if (!int(a, at, top) || !int(c, 0, 20000) || (ok ? c <= combo || c > combo + MOVES_MAX : c !== 0)) return null;
+    if (!int(a, at + MIN_MS, top) || !int(c, 0, 20000) || (ok ? c <= combo || c > combo + MOVES_MAX : c !== 0)) return null;
     if (!int(clock, 0, Math.min(left + gained(combo, c) + 5, clockMax(i + 1)))) return null;
     at = a; left = clock; combo = c; t.push([a, clock, c]);
   }
   if (x.e != null && !int(x.e, at, top)) return null;
-  return { s: x.s, t, e: x.e ?? null };
+  return { s: x.s, t, e: x.e == null ? null : Math.min(x.e, at + left + SLACK_MS) };
 }
 // A run's end where its page gave none (heard at: when the room heard it was over, ms from go): the clock run out, or then.
 export const endOf = (tm, at) => { const last = tm.t.at(-1), from = last ? last[0] : tm.s; return Math.min(TIMING_MAX, Math.max(from, Math.min(at, from + (last ? last[1] : RUSH_MS)))); };
@@ -137,11 +142,12 @@ export function blockAt(boxes, x, slack = 0) {
 }
 // Where the panel goes: r the lanes' box { top, bottom } on screen, at the middle px of the block, vw and vh the screen. Under
 // the lanes, or over them where there is more room: { below, pic: the picture's side (0: no space for one), row: picture
-// and words side by side, w, left }, or null: no room at all. has: there is a picture.
-export function panelAt(r, mid, vw, vh, has = true) {
+// and words side by side, w, left }, or null: no room at all. has: there is a picture. more: the height of what stands under
+// the words (a pinned one's button).
+export function panelAt(r, mid, vw, vh, has = true, more = 0) {
   const under = vh - r.bottom - 14, over = r.top - 14, below = under >= 258 || under >= over, room = below ? under : over;
-  let row = vw >= 500 || room < 350, pic = Math.min(240, room - 18);
-  if (!row) pic = Math.min(240, room - 122);
+  let row = vw >= 500 || room < 350 + more, pic = Math.min(240, room - 18);
+  if (!row) pic = Math.min(240, room - 122 - more);
   if (row) pic = Math.min(pic, vw - 16 - 18 - 10 - 148);
   if (pic < 80 || !has) { pic = 0; row = false; }
   if (room < 120) return null;
@@ -161,11 +167,10 @@ export function rowOf(run, lane, i) {
   if (m != null) return { k: m === '1' ? 'solved' : 'missed', ...(b ? { ms: b.to - b.from, combo: b.combo, clock: b.clock } : {}) };
   return { k: lane?.timed && i === lane.blocks.length && lane.end > (lane.blocks.at(-1)?.to ?? lane.start) ? 'unfinished' : 'none' };
 }
-// Who was faster at a puzzle: 1 the first row, -1 the second, 0 neither (a tie as shown, or no times). A miss isn't a time.
+// Who was faster at a puzzle: 1 the first row, -1 the second, 0 neither (not both solved it, a tie as shown, or no times).
 export function faster(a, b) {
-  const s = (r) => (r.k === 'solved' && r.ms != null ? Math.round(r.ms / 100) : Infinity), x = s(a), y = s(b);
-  if (x === y || [a, b].some((r) => r.k === 'solved' && r.ms == null)) return 0; // (a solve without a time says nothing)
-  return x < y ? 1 : -1;
+  if ([a, b].some((r) => r.k !== 'solved' || r.ms == null)) return 0;
+  return Math.sign(Math.round(b.ms / 100) - Math.round(a.ms / 100));
 }
 // A player's readout over their lane: [number, word] each, the last the other way round.
 export const countsOf = (run) => [[run.score, 'solved'], [run.errors, run.errors === 1 ? 'mistake' : 'mistakes'], ...(run.combo == null ? [] : [['best combo', run.combo]])];
