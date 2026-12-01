@@ -3,6 +3,7 @@
 // by short polls: one request at a time, one every second or so. What a poll says is absolute (the whole progress), so a
 // lost one costs nothing. Nothing here is rated, and nothing reaches the solo history, bests or queue.
 import * as D from './duel-rules.js';
+import { resultView } from './duel-result.js';
 
 const URL_ = '/api/rush/duel';
 const QUEUE = 'duelQueue', QUEUE_MAX = 5; // finished runs not taken yet (own key: see build-static.sh DUEL; the beta and the real page share storage)
@@ -186,8 +187,8 @@ function tickCount(c, g) {
   if (now - c.goP > LATE && !(c.heardAt > c.goP + LATE && now - c.heardAt < 5000)) { if (!c.asking) { c.asking = true; $('#rush-note').textContent = 'Connecting…'; soon(); } return; }
   if (!K.borrowed()) { K.showRun(); return; }
   clearInterval(c.countT);
-  c.play = 'run'; c.gone = false; c.beganP = now;
-  c.run = K.begin(c.set.puzzles, { progress: () => { if (C === c) soon(Math.max(0, 500 - (performance.now() - (c.sentP || 0)))); }, left: (s) => left(c, s), ended: (s) => ended(c, s) });
+  c.play = 'run'; c.gone = false; c.beganP = now; c.ends = []; c.endP = null;
+  c.run = K.begin(c.set.puzzles, { progress: (x) => { while (c.ends.length < x.run.results.length) c.ends.push(performance.now()); if (C === c) soon(Math.max(0, 500 - (performance.now() - (c.sentP || 0)))); }, left: (s) => left(c, s), ended: (s) => ended(c, s) });
   K.flash('Go', 'good', true); K.say('Go');
   soon();
 }
@@ -200,7 +201,12 @@ function progressBody(c = C) {
   if (!c.run || (c.play !== 'run' && c.play !== 'ended')) return {};
   const run = c.run.run, R = K.R;
   c.sentP = performance.now();
-  return { p: { round: c.round, began: true, marks: D.marksOf(run.results).slice(0, 100), combo: run.bestCombo, left: Math.round(R.timeLeft(run, performance.now())), paused: run.pausedAt != null && !run.over, age: Math.round(performance.now() - c.beganP), ...(c.play !== 'ended' ? {} : c.gone ? { gone: true } : { end: true }) } };
+  return { p: { round: c.round, began: true, marks: D.marksOf(run.results).slice(0, 100), timing: timing(c), combo: run.bestCombo, left: Math.round(R.timeLeft(run, performance.now())), paused: run.pausedAt != null && !run.over, age: Math.round(performance.now() - c.beganP), ...(c.play !== 'ended' ? {} : c.gone ? { gone: true } : { end: true }) } };
+}
+// (what D.timingOf reads: its times are from go, on performance.now())
+function timing(c, run = c.run.run) {
+  const over = run.over || c.gone || c.play === 'ended';
+  return D.timingOf(run.results, c.ends, { go: c.goP, began: c.beganP, end: !over ? null : run.over ? run.endedAt : c.endP ||= performance.now() });
 }
 // The other player, over the board: a name, a score and a time, and nothing that moves.
 function strip() {
@@ -214,16 +220,16 @@ function strip() {
 }
 // The page is being left (or closed) in the middle of a run.
 function left(c, s) {
-  if (K.timedOut(s)) { s.gone = 'ended'; s.ended = true; c.gone = false; c.play = 'ended'; sendResult(c, s, true); return; } // (its clock had run out: a finished run)
+  if (K.timedOut(s)) { s.gone = 'ended'; s.ended = true; c.gone = false; c.play = 'ended'; keepRec(c, s); sendResult(c, s, true); return; } // (its clock had run out: a finished run)
   s.gone = 'left';
-  c.gone = true;
+  c.gone = true; keepRec(c, s);
   const body = { op: 'leave', code: c.code, seat: c.seat, ...progressBody(c) };
   call(body, { keepalive: true }).catch(() => {});
 }
 // The run's end beat is over (or the board died: told to the room as left).
 function ended(c, s) {
   if (C !== c) return;
-  c.play = 'ended'; c.key = null;
+  c.play = 'ended'; c.key = null; keepRec(c, s);
   plain();
   if (!s.gone) sendResult(c, s);
   if (s.boardDown) c.down = true;
@@ -251,23 +257,22 @@ const who = (x, mine = false, sub = '') => `<th scope="row"><span class="duel-na
 
 // ---------- the result ----------
 function result() {
-  const s = C.s, a = me(), b = you(), o = D.outcome(a.run, b.run), key = 'result' + s.round + !!s.prov + JSON.stringify([a.run, b.run]);
+  const s = C.s, a = me(), b = you(), o = D.outcome(a.run, b.run), key = 'result' + s.round;
+  // Painted once a round; what polls change is written in its place (the playhead, an open dialog and the focus stay).
   if (C.key !== key) {
-    const mark = (m) => (m === '1' ? '<span class="good" title="solved">✓</span>' : m === '0' ? '<span class="bad" title="missed">✗</span>' : '<span class="muted" title="not reached">–</span>');
-    const ids = s.ids || [];
-    screen(key, `<h1 tabindex="-1">${D.headText(o.win)}</h1>${o.by === 'errors' ? '<p class="muted flush">Decided on mistakes.</p>' : ''}
-      ${s.prov ? `<p class="muted flush">${lostWho(a, b)} lost connection. The score may still change.</p>` : ''}
-      ${C.down ? `<p class="rush-err">${K.esc(K.SAYS.stopped)}</p>` : ''}
-      <table class="duel-table"><tr><th></th><th scope="col">Solved</th><th scope="col">Mistakes</th><th scope="col">Best combo</th></tr>
-      ${[[a, true], [b, false]].map(([x, mine]) => `<tr>${who(x, mine, D.leftText(x.run))}<td>${x.run.score}</td><td>${x.run.errors}</td><td>${x.run.combo ?? '–'}</td></tr>`).join('')}</table>
-      <p class="muted" id="duel-sent" role="status"></p>
+    screen(key, `<div class="duel-res"><h1 tabindex="-1" id="duel-h">${D.headText(o.win)}</h1><div id="duel-notes"></div><div class="duel-vs" id="duel-vs"></div>
+      <p class="muted flush" id="duel-sent" role="status"></p>
       <div class="rush-row"><button type="button" class="primary" id="duel-rematch">Rematch</button><button type="button" id="duel-back">Back</button></div>
       <p class="rush-err board" id="duel-board"></p><p class="muted" id="duel-wait" role="status"></p>
-      ${ids.length ? `<h2>Puzzles</h2><p class="muted rush-small">You, then ${K.esc(nameOf(b))}.</p><ol class="duel-marks">${ids.map((id, i) =>
-        `<li><a href="${K.esc(K.base())}#/puzzle/${encodeURIComponent(id)}" target="_blank" rel="noopener" aria-label="Puzzle ${i + 1}">${i + 1}</a>${mark(a.run.marks[i])}${mark(b.run.marks[i])}</li>`).join('')}</ol>` : ''}`);
+      <div id="duel-run"></div><h2 id="duel-cards-h" class="hidden">Puzzles</h2><ol class="rush-cards" id="duel-cards"></ol><dialog class="rush-dlg" id="duel-look" aria-labelledby="duel-look-h"></dialog></div>`);
     $('#duel-rematch').onclick = () => ready();
     $('#duel-back').onclick = () => K.home();
+    C.view = resultView(K);
   }
+  text('#duel-h', D.headText(o.win));
+  set('#duel-notes', `${o.by === 'errors' ? '<p class="muted flush">Decided on mistakes.</p>' : ''}${s.prov ? `<p class="muted flush">${lostWho(a, b)} lost connection. The score may still change.</p>` : ''}${C.down ? `<p class="rush-err">${K.esc(K.SAYS.stopped)}</p>` : ''}`);
+  set('#duel-vs', [[a, 'you', 'You'], [b, 'them', nameOf(b)]].map(([x, cls, name]) => `<div class="${cls}"><span class="duel-name">${K.esc(name)}</span><b>${x.run.score}<span class="sr-only"> solved</span></b>${D.leftText(x.run) ? `<small>${D.leftText(x.run)}</small>` : ''}<span class="muted">${D.countText(x.run).split(', ').map((t) => `<span>${t}</span>`).join(', ')}</span></div>`).join(''));
+  if (s.ids) try { C.view.update({ runs: [a.run, b.run], names: ['You', nameOf(b)], ids: s.ids, puzzles: puzzlesOf(s.ids, a.run) }); } catch (e) { console.warn(e); } // (the scores and Rematch stand without it)
   const gone = s.phase === 'closed' || b.here === 'gone' || b.here === 'away', rb = $('#duel-rematch');
   const up = C.board && K.frameUp();
   if (!gone && !s.off) boardCheck();
@@ -278,6 +283,38 @@ function result() {
   boardLine();
 }
 const lostWho = (a, b) => (a.run.over === 'left' && b.run.over === 'left' ? 'You both' : b.run.over === 'left' ? K.esc(nameOf(b)) : 'You');
+// What the cards are drawn from: this player's own record of a puzzle (rush-rules.js recordOf: the move they played, as they
+// saw it), else the puzzle as the round handed it out, else its id alone. The record is kept for this tab (a reload); the
+// puzzles are asked of the room again if they went with the page (it gives them once both are done).
+const RUN = 'tinue.duelRun';
+function keepRec(c, s) {
+  try { c.rec = { code: c.code, round: c.round, rec: K.R.recordOf(s.run, s.puzzles, Date.now()) }; sessionStorage.setItem(RUN, JSON.stringify(c.rec)); } catch {}
+}
+function puzzlesOf(ids, mine) {
+  const c = C, r = c.s.round;
+  if (c.rec?.round !== r) { c.rec = { round: r }; try { const x = JSON.parse(sessionStorage.getItem(RUN)); if (x?.code === c.code && x.round === r && K.R.validRecord(x.rec)) c.rec = x; } catch {} }
+  const own = new Map((c.rec.rec?.puzzles ?? []).map((p) => [p.id, p]));
+  const out = (c.round === r && c.run?.puzzles) || (c.set?.round === r && c.set.puzzles) || (c.pics?.round === r && c.pics.list) || [], set = new Map(out.map((p) => [p?.id, p]));
+  const list = ids.map((id, i) => {
+    if (own.has(id)) return own.get(id);
+    const p = set.get(id), m = mine.marks?.[i];
+    if (typeof p?.tps !== 'string') return { id };
+    let answer = null; // (of one they finished; one they never reached is still theirs to solve)
+    if (m != null) try { answer = K.R.answerAt(p); } catch {}
+    return { id, rating: p.rating, solved: m === '1', skipped: true, nomove: true, ms: 0, answer, size: p.size, tps: p.tps, komi: p.komi || 0, ...(p.last ? { last: p.last } : {}), sym: p.sym ?? 0 };
+  });
+  if (list.some((p) => p.tps == null)) askPics(r);
+  return list;
+}
+async function askPics(round) {
+  const c = C, w = c.pics?.round === round ? c.pics : null, now = performance.now();
+  if (w && (w.busy || w.list || w.tries > 3 || now - w.at < 3000)) return;
+  const p = c.pics = { round, busy: true, list: null, tries: (w?.tries ?? 0) + 1, at: now }, again_ = () => { if (C === c && c.key === 'result' + round && c.s.round === round) result(); };
+  let r = null;
+  try { r = await call({ op: 'poll', code: c.code, seat: c.seat, pics: round }); } catch {}
+  p.busy = false;
+  if (r && !r.error) { p.list = Array.isArray(r.pics) ? r.pics : []; again_(); } else if (c.stop) setTimeout(again_, 3100); // (else the next poll)
+}
 // The server stopped taking duels under us: the own score is all there is.
 function lost(why) {
   const r = C.run?.run;
@@ -349,7 +386,7 @@ const canShare = () => !!navigator.share && !!window.matchMedia?.('(pointer: coa
 
 // ---------- screens ----------
 function screen(key, html) {
-  if (C) { C.key = key; C.boardSaid = undefined; }
+  if (C) { closeView(C); C.key = key; C.boardSaid = undefined; }
   if (K.borrowed()) K.end();
   plain();
   K.section('rush-duel');
@@ -364,6 +401,8 @@ function message(key, t, more = '') {
   screen(key, `<h1 tabindex="-1">Duel</h1><p role="status">${K.esc(t)}</p>${more}<div class="rush-row"><button type="button" class="primary" id="duel-back">Back</button></div>`);
   $('#duel-back').onclick = () => { C = null; clearTimeout(timer); K.home(); };
 }
+// (a dialog left open in a hidden page would keep the whole page from taking clicks)
+function closeView(c) { c.view?.stop(); c.view = null; const d = $('#duel-look'); if (d?.open) d.close(); }
 function over(why) { if (C.play) dropBoard(); C.stop = true; clearTimeout(timer); message(why, D.SAYS[why] || D.SAYS.gone); }
 // Another page (rush.js leave): nothing more is asked. A seat taken but not played is given back; the first player keeps
 // the room while waiting (they may be off to send the link).
@@ -371,7 +410,7 @@ export function leave() {
   if (!C) return;
   const s = C.s;
   if (starting() || (s?.phase === 'lobby' && !s.host) || (s?.phase === 'done' && C.play !== 'run')) send('leave', {}, true);
-  clearInterval(C.countT); clearTimeout(timer);
+  clearInterval(C.countT); clearTimeout(timer); closeView(C);
   C = null;
   plain();
 }
@@ -384,7 +423,7 @@ const writeQ = (q) => { try { if (q.length) K.store.set(QUEUE, q); else K.store.
 const without = (run) => queued().filter((x) => x.body.run !== run);
 function sendResult(c, s, keepalive = false) {
   if (!s.run.results.length) return; // (nothing finished: the room has it from the polls)
-  const body = { ...K.result(s), code: c.code, seat: c.seat, round: c.round, run: c.seat + '|' + c.round };
+  const body = { ...K.result(s), code: c.code, seat: c.seat, round: c.round, run: c.seat + '|' + c.round, timing: timing(c, s.run) };
   writeQ([...without(body.run), { t: Date.now(), body }].slice(-QUEUE_MAX));
   post(body, keepalive);
 }

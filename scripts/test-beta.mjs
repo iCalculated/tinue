@@ -107,7 +107,7 @@ test('a real beta build (when the engine binary is here): its own directory, mar
   assert.ok(listed.length > 25 && new Set(listed).size === listed.length, String(listed.length));
   for (const l of listed) assert.ok(l.endsWith('?v=' + v) && fs.existsSync(path.join(out, l.split('?')[0])), l);
   for (const [, f] of app.matchAll(/^import .* from '\.\/([^']+)';/gm)) assert.ok(listed.includes(f + '?v=' + v), f);
-  assert.ok(!listed.some((l) => /^(app|rush|sound-lab|duel|duel-rules)\.js/.test(l)), 'not the page itself, nor what loads on demand');
+  assert.ok(!listed.some((l) => /^(app|rush|sound-lab|duel|duel-rules|duel-result)\.js/.test(l)), 'not the page itself, nor what loads on demand');
   fs.rmSync(site, { recursive: true });
 });
 

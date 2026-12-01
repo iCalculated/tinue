@@ -15,6 +15,7 @@
   --good: #7fb83a;      /* text on panels 6.5:1 */
   --bad: #ec7a74;       /* text on panels 5.6:1, on bg3 4.9:1 */
   --gold: #d59020;
+  --them: #e0a13a;      /* the other player in a duel's result: on --bg 8.1:1 */
   --board-ground: #4a6761; /* board.css --b1: the felt board's cloth */
   --p1: #ece7db;
   --p1-edge: #9a948a;   /* board.css --p1b: a white stone's outline */
@@ -629,11 +630,67 @@ table.t.hist tr.day th { background: var(--bg3); color: var(--fg); padding: 5px 
 .duel-table tr:not(:first-child) th { border-top: 1px solid var(--line); }
 .duel-table td:last-child { min-width: 4.5em; }
 #duel-live td:last-child { font-size: var(--fs); }
-.duel-marks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 4px; }
-.duel-marks li { display: grid; grid-template-columns: 1fr 1.3em 1.3em; gap: 4px; padding: 4px 8px; background: var(--bg2); border-radius: 4px; font-variant-numeric: tabular-nums; text-align: center; }
-.duel-marks a { text-align: left; }
-.duel-marks .good { color: var(--good); }
-.duel-marks .bad { color: var(--bad); }
+/* a duel's result (duel.js, duel-result.js): both scores, the runs as lanes on one clock, then the solo review's cards,
+   square-cornered here. You are the accent blue, the other player amber; names and marks say it too. */
+.duel-res { --lane: #1d1c19; }
+.duel-res .you { --c: var(--accent); }
+.duel-res .them { --c: var(--them); }
+.duel-vs { display: grid; grid-template-columns: 1fr auto 1fr; gap: 0 12px; margin: 14px 0 4px; font-variant-numeric: tabular-nums; }
+.duel-vs::before { content: '–'; grid-column: 2; grid-row: 1; color: var(--muted); font-size: 30px; line-height: 1; padding-top: 38px; }
+.duel-vs > div { grid-row: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.duel-vs > .them { grid-column: 3; align-items: flex-end; text-align: right; }
+.duel-vs .duel-name { max-width: 100%; color: var(--fg-hi); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.duel-vs b { font-size: 64px; line-height: 1.05; font-weight: 700; color: var(--c); }
+.duel-vs small { font-size: var(--fs-sm); color: var(--fg-hi); }
+.duel-vs .muted { font-size: var(--fs-sm); }
+.duel-vs .muted span { white-space: nowrap; }
+.duel-lanes { position: relative; margin-top: 24px; touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: ew-resize; font-variant-numeric: tabular-nums; }
+.duel-lanes:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.duel-lh { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; height: 24px; font-size: var(--fs-sm); white-space: nowrap; }
+.duel-lane + .duel-lh { margin-top: 6px; }
+.duel-lh .duel-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--c); }
+.duel-read { flex: none; position: relative; z-index: 3; padding-left: 6px; background: var(--bg); }
+.duel-read b { color: var(--fg-hi); font-weight: 600; }
+.duel-read > * + *, .duel-read span { margin-left: 6px; }
+.duel-lane { position: relative; height: 44px; background: var(--lane); overflow: hidden; }
+/* (a block is as wide as the time spent, and never too thin to see or hit: MIN_PX in duel-result.js) */
+.duel-lane i { position: absolute; top: 0; bottom: 0; left: min(var(--l), 100% - 4px); width: max(4px, var(--w)); border-right: 1px solid var(--bg); background: var(--c); }
+.duel-lane i.thin { z-index: 1; }
+.duel-lane .s0 { background: color-mix(in srgb, var(--c) 34%, var(--lane)); }
+.duel-lane .s1 { background: color-mix(in srgb, var(--c) 51%, var(--lane)); }
+.duel-lane .s2 { background: color-mix(in srgb, var(--c) 68%, var(--lane)); }
+.duel-lane .s3 { background: color-mix(in srgb, var(--c) 84%, var(--lane)); }
+.duel-lane .x { background: #2a1c1b; box-shadow: inset 0 -4px var(--bad); }
+.duel-lane .x::after { content: ''; position: absolute; inset: 0; margin: auto; width: 9px; max-width: 100%; height: 9px;
+  background: linear-gradient(45deg, transparent 42%, var(--bad) 42% 58%, transparent 58%), linear-gradient(-45deg, transparent 42%, var(--bad) 42% 58%, transparent 58%); }
+.duel-lane i.fut { opacity: .22; }
+.duel-lane i.on { outline: 2px solid var(--fg-hi); outline-offset: -2px; z-index: 2; opacity: 1; }
+.duel-lane i.on.fut { opacity: .5; }
+.duel-axis { position: relative; height: 24px; font-size: var(--fs-xs); color: var(--muted); }
+.duel-axis span { position: absolute; top: 5px; transform: translateX(-50%); }
+.duel-axis span:first-child { transform: none; }
+.duel-head { position: absolute; top: 24px; bottom: 22px; width: 2px; margin-left: -1px; background: var(--fg-hi); z-index: 2; pointer-events: none; }
+.duel-ctl { display: flex; gap: 6px 12px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.duel-ctl button { min-width: 92px; border-radius: 0; }
+.duel-res .rush-card, .duel-res .rush-card .rush-res, .duel-res .rush-pic, .duel-res .rush-dlg { border-radius: 0; }
+.duel-res .rush-card { contain-intrinsic-size: auto 290px; }
+.duel-res .rush-card.sel { outline: 2px solid var(--fg-hi); }
+.duel-res .rush-card-res { font-weight: 400; }
+.duel-no { display: flex; justify-content: space-between; color: var(--muted); font-size: var(--fs-xs); }
+.duel-no span:first-child { color: var(--fg-hi); }
+.duel-pr { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; gap: 0 7px; align-items: center; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.duel-dot { width: 8px; height: 8px; background: var(--c); }
+.duel-pn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.duel-pr .fast { color: var(--fg-hi); font-weight: 700; }
+.duel-pr .good { color: var(--good); }
+.duel-pr .bad { color: var(--bad); }
+.duel-prs { margin: 0 0 10px; font-size: var(--fs-sm); max-width: 380px; display: grid; gap: 4px; }
+.duel-px:not(.sr-only) { grid-column: 2 / -1; color: var(--muted); font-size: var(--fs-xs); }
+@media (max-width: 600px) {
+  .duel-vs b { font-size: 50px; }
+  .duel-vs::before { padding-top: 32px; }
+  .duel-lane { height: 36px; }
+}
 /* the run's end: the board stays a beat, dimmed (a Streak's losing move on it), before the end screen */
 #rush-board-wrap { transition: opacity var(--rush-base) var(--rush-ease); }
 #rush-board-wrap.rush-over { opacity: .55; }

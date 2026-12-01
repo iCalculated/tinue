@@ -470,6 +470,8 @@ const duelKit = { $, esc, R, api, store, gid: guestId, section, SAYS, flash, say
   // The board goes back; nothing of a run is left here.
   end() { if (st?.duel) { clearInterval(st.timer); st = null; dropHeld(); } board.ui({ disableBoard: true }); board.giveBack(); },
   home() { if (location.hash === '#/rush') renderStart(); else location.hash = '#/rush'; },
+  // the end screen's cards and their dialog, for the duel's result (o: cardHTML, lookBack)
+  card: cardHTML, lookBack, paintTheme, sec: (ms) => sec(ms), reducedMotion,
 };
 
 // Each puzzle of a run is shown under one of the board's 8 symmetries, picked here at random (shared/sym.js), so a
@@ -1055,23 +1057,28 @@ const resultHTML = (r) => { const m = R.resultMark(r); return `<span class="${m.
 // browser: felt until it does (onNinjaTheme), then the same pictures recoloured where they are (nothing moves).
 let themed = [];
 function paintTheme() {
-  const el = document.querySelector('#rush-end');
-  if (!el) return;
-  const look = pictureLook(board?.pictureTheme?.().theme ?? null, R.SIZE);
-  for (const k of themed) el.style.removeProperty(k);
-  themed = look ? Object.keys(look.vars) : [];
-  for (const k of themed) el.style.setProperty(k, look.vars[k]);
-  el.classList.toggle('rt', !!look);
+  const els = ['#rush-end', ...(DUEL ? ['#rush-duel'] : [])].map((s) => document.querySelector(s)).filter(Boolean); // (a duel's result has the same pictures)
+  if (!els.length) return;
+  const look = pictureLook(board?.pictureTheme?.().theme ?? null, R.SIZE), keys = look ? Object.keys(look.vars) : [];
+  for (const el of els) {
+    for (const k of themed) el.style.removeProperty(k);
+    for (const k of keys) el.style.setProperty(k, look.vars[k]);
+    el.classList.toggle('rt', !!look);
+  }
+  themed = keys;
 }
 onNinjaTheme(() => paintTheme());
 const orientOf = () => board?.frameM?.() || [1, 0, 0, 1]; // (PTN Ninja's own turn of its board)
 const viewOf = (q) => { try { return R.review(q, q); } catch { return null; } }; // (a stored position that doesn't parse: nothing to draw)
 function picHTML(q) { const v = viewOf(q); return v ? pictureHTML(picture(v, orientOf())) : '<div class="rush-pic none"></div>'; }
-function cardHTML(rec, i) {
-  const r = rec.puzzles[i], m = R.resultMark(r);
-  return `<li class="rush-card ${m.cls}" data-i="${i}"><button type="button" class="rush-res" aria-haspopup="dialog" aria-expanded="false" aria-controls="rush-look">
-    ${picHTML(r)}<span class="rush-card-res"><span class="sr-only">Puzzle ${i + 1}, </span>${resultHTML(r)}</span></button>
-    <p class="rush-card-meta"><a href="${esc(R.puzzleLink(r))}">#${esc(r.id)}</a><span><span class="sr-only">rated </span>${Math.round(r.rating)}</span><span>${sec(r.ms)}</span></p></li>`;
+// o (a duel's result: duel-result.js): { look: the dialog's id, cards: the list's, cls(i), res(i): a card's class and what
+// stands in its result's place, extra(i): the same in the dialog, shown(i): told when the dialog shows one, tab: links open
+// a new tab (the page stays) }. Without a picture (no tps) a card only says what it says.
+function cardHTML(rec, i, o = null) {
+  const r = rec.puzzles[i], m = o ? { cls: o.cls(i) } : R.resultMark(r), pic = !o || r.tps != null;
+  return `<li class="rush-card ${m.cls}" data-i="${i}"><button type="button" class="rush-res"${pic ? ` aria-haspopup="dialog" aria-expanded="false" aria-controls="${o?.look ?? 'rush-look'}"` : ''}>
+    ${pic ? picHTML(r) : ''}<span class="rush-card-res"><span class="sr-only">Puzzle ${i + 1}, </span>${o ? o.res(i) : resultHTML(r)}</span></button>
+    <p class="rush-card-meta"><a href="${esc(R.puzzleLink(r))}"${o?.tab ? ' target="_blank" rel="noopener"' : ''}>#${esc(r.id)}</a>${o ? '' : `<span><span class="sr-only">rated </span>${Math.round(r.rating)}</span><span>${sec(r.ms)}</span>`}</p></li>`;
 }
 // The words under the larger picture: whose turn it was, what was played, what the move was, how a play-out ended.
 function lookHTML(rec, i) {
@@ -1080,7 +1087,7 @@ function lookHTML(rec, i) {
   const r = q, t = R.turn(v.toMove);
   const g = (x) => `<span aria-hidden="true">${x}</span> `;
   return `<div class="rush-look-txt"><p><span class="rush-turn sm ${t.color}" aria-hidden="true"><i></i></span>${t.text}</p>
-    ${v.you ? `<p class="${r.skipped || r.unfinished ? 'muted' : r.solved ? 'good' : 'bad'}">${r.skipped || r.unfinished ? '' : g(r.solved ? '✓' : '✗')}${esc(v.you)}</p>` : ''}${v.want ? `<p class="${r.solved && r.played != null ? 'muted' : 'good'}">${r.solved && r.played != null ? '' : g('✓')}${esc(v.want)}</p>` : ''}
+    ${v.you && !r.nomove ? `<p class="${r.skipped || r.unfinished ? 'muted' : r.solved ? 'good' : 'bad'}">${r.skipped || r.unfinished ? '' : g(r.solved ? '✓' : '✗')}${esc(v.you)}</p>` : ''}${v.want ? `<p class="${r.solved && r.played != null ? 'muted' : 'good'}">${r.solved && r.played != null ? '' : g('✓')}${esc(v.want)}</p>` : ''}
     ${v.marks.length ? `<p class="rush-key muted" aria-hidden="true">${v.marks.some((x) => x.role === 'bad') ? '<span class="k bad"></span>your move ' : ''}${v.marks.some((x) => x.role === 'good') ? '<span class="k good"></span>the puzzle’s move' : ''}</p>` : ''}</div>`;
 }
 // A puzzle stored without its symmetry (runs from before records kept it): a note for the puzzle page, read and
@@ -1092,50 +1099,62 @@ function noteLink(a, q) {
 // The look-back dialog closed whenever its page goes (another page, the start screen, the browser's Back): left open in
 // a hidden section it would stay modal and leave the whole page unclickable.
 function closeLook() { const d = document.querySelector('#rush-look'); if (d?.open) d.close(); }
-function lookBack(rec) {
-  const list = $('#rush-cards'), dlg = $('#rush-look'), n = rec.puzzles.length;
+// With o (cardHTML): what it returns also has refresh(), for a list whose cards were drawn again from rec.
+function lookBack(rec, o = null) {
+  const P = o?.look ?? 'rush-look', list = $('#' + (o?.cards ?? 'rush-cards')), dlg = $('#' + P);
+  let n = rec.puzzles.length;
   let at = -1, leaving = false; // leaving: the dialog closes because its link was followed
   // the puzzle left for, its dialog open or not: what Back puts back
   const leftAt = (i, dialog) => note({ ...noted(), t: rec.t, y: Math.round(window.scrollY || 0), look: i, dlg: dialog });
   const btn = (i) => list.querySelector(`.rush-card[data-i="${i}"] .rush-res`);
   const show = (i) => {
     if (at >= 0) btn(at)?.setAttribute('aria-expanded', 'false');
+    const moved = at !== i;
     at = i;
     const q = rec.puzzles[i];
-    dlg.innerHTML = `<div class="rush-dlg-head"><h2 id="rush-look-h">Puzzle ${i + 1} of ${n} <span class="rush-dlg-res">${resultHTML(q)}</span></h2>
-      <button type="button" class="link rush-dlg-x" id="rush-look-x" aria-label="Close">×</button></div>
-      <p class="rush-card-meta"><a href="${esc(R.puzzleLink(q))}">#${esc(q.id)}</a><span>Rated ${Math.round(q.rating)}</span><span>${sec(q.ms)}</span></p>
+    dlg.innerHTML = `<div class="rush-dlg-head"><h2 id="${P}-h">Puzzle ${i + 1} of ${n}${o ? '' : ` <span class="rush-dlg-res">${resultHTML(q)}</span>`}</h2>
+      <button type="button" class="link rush-dlg-x" id="${P}-x" aria-label="Close">×</button></div>
+      <p class="rush-card-meta"><a href="${esc(R.puzzleLink(q))}"${o?.tab ? ' target="_blank" rel="noopener"' : ''}>#${esc(q.id)}</a>${o && q.rating == null ? '' : `<span>Rated ${Math.round(q.rating)}</span>`}${o ? '' : `<span>${sec(q.ms)}</span>`}</p>${o?.extra?.(i) ?? ''}
       <div class="rush-dlg-body">${picHTML(q)}${lookHTML(rec, i)}</div>
-      <div class="rush-row rush-dlg-nav"><button type="button" id="rush-look-prev"${i ? '' : ' disabled'}>Previous</button><button type="button" id="rush-look-next"${i < n - 1 ? '' : ' disabled'}>Next</button></div>`;
-    noteLink(dlg.querySelector('a'), q);
+      <div class="rush-row rush-dlg-nav"><button type="button" id="${P}-prev"${i ? '' : ' disabled'}>Previous</button><button type="button" id="${P}-next"${i < n - 1 ? '' : ' disabled'}>Next</button></div>`;
+    if (!o?.tab) noteLink(dlg.querySelector('a'), q);
     // Following the link leaves this page with the dialog open: a modal dialog in a hidden page stays modal, and
     // everything outside it (the puzzle page too) stops taking clicks. Closed first (a new tab's link leaves it be).
-    dlg.querySelector('a').addEventListener('click', (e) => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; leaving = true; leftAt(i, true); dlg.close(); });
-    $('#rush-look-x').onclick = () => dlg.close();
-    $('#rush-look-prev').onclick = () => go(-1);
-    $('#rush-look-next').onclick = () => go(1);
+    if (!o?.tab) dlg.querySelector('a').addEventListener('click', (e) => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; leaving = true; leftAt(i, true); dlg.close(); });
+    $(`#${P}-x`).onclick = () => dlg.close();
+    $(`#${P}-prev`).onclick = () => go(-1);
+    $(`#${P}-next`).onclick = () => go(1);
     btn(i)?.setAttribute('aria-expanded', 'true');
+    if (moved) o?.shown?.(i);
   };
   // (Previous or Next turned off at the end of the run: the focus moves to the other, not out of the dialog)
-  const go = (d) => { const i = at + d; if (i < 0 || i >= n) return; show(i); (d < 0 ? (i ? $('#rush-look-prev') : $('#rush-look-next')) : (i < n - 1 ? $('#rush-look-next') : $('#rush-look-prev')))?.focus(); };
+  const go = (d) => { const i = at + d; if (i < 0 || i >= n) return; show(i); (d < 0 ? (i ? $(`#${P}-prev`) : $(`#${P}-next`)) : (i < n - 1 ? $(`#${P}-next`) : $(`#${P}-prev`)))?.focus(); };
   dlg.addEventListener('close', () => { const b = btn(at); b?.setAttribute('aria-expanded', 'false'); at = -1; b?.focus(); if (noted()?.dlg && !leaving) note({ ...noted(), dlg: false }); });
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }); // (the backdrop)
   dlg.addEventListener('keydown', (e) => {
     if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.target.closest?.('a')) return;
     e.preventDefault(); go(e.key === 'ArrowLeft' ? -1 : 1);
   });
-  for (const li of list.querySelectorAll('.rush-card')) {
+  const bind = () => { for (const li of list.querySelectorAll('.rush-card')) {
     const i = +li.dataset.i;
-    li.querySelector('.rush-res').onclick = () => { show(i); if (!dlg.open) dlg.showModal(); $('#rush-look-x').focus(); };
+    li.querySelector('.rush-res').onclick = () => { if (o && rec.puzzles[i].tps == null) return o.shown(i); show(i); if (!dlg.open) dlg.showModal(); $(`#${P}-x`).focus(); };
+    if (o?.tab) continue;
     noteLink(li.querySelector('a'), rec.puzzles[i]);
     li.querySelector('a').addEventListener('click', (e) => { if (!(e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) leftAt(i, false); });
-  }
+  } };
+  bind();
   // Back here: the same puzzle, its dialog open again if it was
-  return (i, dialog) => {
+  return Object.assign((i, dialog) => {
     if (!list.querySelector(`.rush-card[data-i="${i}"]`)) return;
     if (!dialog) return list.querySelector(`.rush-card[data-i="${i}"] a`)?.focus({ preventScroll: true });
     show(i); if (!dlg.open) dlg.showModal(); dlg.querySelector('a')?.focus();
-  };
+  }, { refresh() {
+    n = rec.puzzles.length; bind();
+    if (!dlg.open || at < 0) return;
+    if (at >= n || rec.puzzles[at].tps == null) return dlg.close();
+    const f = dlg.contains(document.activeElement) && document.activeElement.id;
+    show(at); (f && dlg.querySelector('#' + f + ':not(:disabled)') || $(`#${P}-x`)).focus();
+  } });
 }
 // The end screen's line for a run the board ended (boardDied)
 export const BOARD_ENDED = 'The board (PTN Ninja) stopped answering, so this run ended. It isn’t kept, and doesn’t count against you.';

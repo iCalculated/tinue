@@ -91,7 +91,7 @@ cp public/index.html public/app.js public/api.js public/next.js public/board.js 
 # copied either way (the module check below follows app.js's new URL('./…'))
 cp public/analysis.css public/analysis-view.js public/syntaks-analysis.js "$OUT/"
 # Rush duels: likewise named by rush.js either way, and loaded only when they are on (DUEL)
-cp public/duel.js public/duel-rules.js "$OUT/"
+cp public/duel.js public/duel-rules.js public/duel-result.js "$OUT/"
 mkdir -p "$OUT/vendor" && cp public/vendor/* "$OUT/vendor/" # lz-string's compressor (MIT, licence beside it): PTN Ninja links
 mkdir -p "$OUT/tiltak" && cp public/tiltak/worker.js public/tiltak/tiltak_wasm.js public/tiltak/tiltak_wasm_bg.wasm public/tiltak/NOTICE public/tiltak/COPYING "$OUT/tiltak/"
 mkdir -p "$OUT/syntaks" && cp public/syntaks/worker.js public/syntaks/analysis-worker.js "$W" public/syntaks/NOTICE.txt "$OUT/syntaks/"

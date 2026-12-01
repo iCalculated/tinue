@@ -54,6 +54,49 @@ await test('poll delays, the winner, and the words', () => {
   assert.equal(D.stripText(null, 0, 0).name, 'Guest'); assert.equal(D.noteText({ k: 'left', name: null }), 'Guest left.');
 });
 
+// a run's timing as its page would send it: secs a puzzle each, solving or missing as marks says
+function timing(marks, { s = 0, secs = 2, e = null, w = 1 } = {}) {
+  let at = s, clock = R.RUSH_MS, combo = 0;
+  const t = [...marks].map((m) => { at += secs * 1000; clock -= secs * 1000; if (m === '1') { for (let c = combo + 1; c <= combo + w; c++) clock += R.bonusAt(c); combo += w; } else { combo = 0; clock -= R.WRONG_MS; } clock = Math.max(0, clock); return [at, clock, combo]; });
+  return { s, t, e };
+}
+await test('timing: built from a run, read back, and refused when anything about it can\'t be', () => {
+  const res = [{ solved: true, clock: 178000.4, combo: 1 }, { solved: false, clock: 165000, combo: 0 }, { solved: false, unfinished: true, clock: 0, combo: 0 }];
+  const tm = D.timingOf(res, [1003000.6, 1006000], { go: 1000000, began: 1001000, end: null }); assert.deepEqual(tm, { s: 1000, t: [[3001, 178000, 1], [6000, 165000, 0]], e: null });
+  assert.deepEqual(D.cleanTiming(tm, '10'), tm); assert.deepEqual(D.timingOf(res, [1003000.6, 1006000], { go: 1000000, began: 1001000, end: 1000500 }).e, 6000, 'an end before the last mark is the last mark\'s');
+  for (const [r, e, o] of [[res, [1], { go: 1, began: 1 }], [res, [1, 2], { go: null, began: 1 }], [[{ solved: true }], [1], { go: 0, began: 0 }]]) assert.equal(D.timingOf(r, e, o), null);
+  assert.deepEqual(D.timingOf([], [], { go: 5, began: 9, end: 100 }), { s: 4, t: [], e: 95 }); assert.equal(D.timingOf(Array(140).fill(res[0]), Array(140).fill(9e3), { go: 0, began: 0 }).t.length, 100);
+  const ok = timing('11011111', { w: 2 }), bad = (f, marks = '11011111', max) => { const x = structuredClone(ok); f(x); return D.cleanTiming(x, marks, max); };
+  assert.deepEqual(bad(() => {}), ok); assert.equal(bad(() => {}, '11011111', 15999), null, 'past now'); assert.equal(bad(() => {}, '1101111'), null); assert.equal(bad(() => {}, '11111111'), null, 'the combo says a miss');
+  for (const f of [(x) => { x.s = -1; }, (x) => { x.s = 1.5; }, (x) => { x.s = 3000; }, (x) => { x.t[3][0] = 100; }, (x) => { x.t[3][0] = '9'; }, (x) => { x.t[7][0] = 1e9; }, (x) => { x.t[1][1] = 1e9; }, (x) => { x.t[1][1] = -1; }, (x) => { x.t[1][1] = NaN; }, (x) => { x.t[1][2] = 2; }, (x) => { x.t[1][2] = 900; }, (x) => { x.t[2][2] = 1; },
+    (x) => { x.t[2].push(1); }, (x) => { x.t[2] = null; }, (x) => { x.t = {}; }, (x) => { x.t = null; }, (x) => { x.e = 5; }, (x) => { x.e = 'x'; }, (x) => { x.e = 1e9; }, (x) => { x.t.pop(); }]) assert.equal(bad(f), null, String(f));
+  for (const x of [null, undefined, 5, 'x', [], {}]) assert.equal(D.cleanTiming(x, ''), null);
+  assert.deepEqual(D.cleanTiming({ ...ok, z: 'extra' }, '11011111'), ok, 'nothing else is kept'); assert.ok(JSON.stringify(timing('1'.repeat(100), { secs: 4 })).length < 2400);
+});
+await test('lanes: blocks on one clock from go, the readout at any time, thin blocks, the axis, the shades at the bonuses, the rows', () => {
+  for (const a of D.SHADES) assert.ok(R.bonusAt(a) > 0); assert.deepEqual([0, 4, 5, 11, 12, 19, 20, 29, 30, 200].map(D.shadeOf), [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
+  const run = (marks, x = {}, over = 'done') => ({ marks, over, score: ones(marks), errors: marks.length - ones(marks), timing: timing(marks, x) });
+  const A = run('11101', { s: 1500, e: 185000 }), B = run('1', { secs: 3 }, 'left'), L = D.lanesOf(A, B), [a, b] = L.lanes;
+  assert.deepEqual([L.end, a.start, a.end, b.end], [185000, 1500, 185000, 3000]); assert.deepEqual(a.blocks.map((x) => [x.from, x.to, x.ok, x.combo, x.solved]), [[1500, 3500, true, 1, 1], [3500, 5500, true, 2, 2], [5500, 7500, true, 3, 3], [7500, 9500, false, 0, 3], [9500, 11500, true, 1, 4]]);
+  const at = (l, t) => { const x = D.laneAt(l, t); return [x.solved, x.combo, x.left == null ? x.word : Math.round(x.left)]; };
+  assert.deepEqual([0, 1500, 2500, 3500, 8500, 9500, 11500, 185000, 1e9].map((t) => at(a, t)), [[0, 0, 180000], [0, 0, 180000], [0, 0, 179000], [1, 1, 178000], [3, 3, 173000], [3, 0, 162000], [4, 1, 160000], [4, 1, 0], [4, 1, 0]]);
+  assert.deepEqual([0, 2000, 2999, 3000, 9000].map((t) => at(b, t)), [[0, 0, 180000], [0, 0, 178000], [0, 0, 177001], [1, 1, 'Left'], [1, 1, 'Left']]);
+  const held = D.laneOf({ ...run('1'), timing: { s: 0, t: [[60000, 177000, 1]], e: null } }); assert.deepEqual(at(held, 30000), [0, 0, 178500], 'an engine\'s pause isn\'t clock lost'); assert.equal(held.end, 237000, 'no end said: the clock run out');
+  const bonus = D.laneOf(run('11111')); assert.deepEqual([at(bonus, 9999)[2], at(bonus, 10000)[2]], [170001, 173000]);
+  const emptied = D.laneOf({ ...run('0'), timing: { s: 0, t: [[176000, 0, 0]], e: 176000 } }); assert.deepEqual([at(emptied, 175999)[2] < 10100, at(emptied, 176000)], [true, [0, 0, 0]]);
+  // none, no timing, never begun
+  assert.equal(D.laneOf({ marks: '11', over: 'done' }), null); assert.equal(D.laneOf({ over: 'done' }), null); assert.equal(D.lanesOf({ marks: '11', over: 'done' }, A), null);
+  const never = D.laneOf({ marks: '', over: 'left', never: true }); assert.deepEqual([never.blocks, at(never, 50)], [[], [0, 0, 'Didn’t start']]); assert.ok(D.lanesOf(A, { marks: '', over: 'left', never: true })); assert.equal(D.lanesOf(run(''), run('')), null);
+  assert.equal(at(D.laneOf({ marks: '', over: 'done' }), 9)[2], ''); assert.deepEqual(at(D.laneOf(run('', { e: 180000 })), 90000), [0, 0, 90000]);
+  // what is hit
+  const thin = D.laneOf({ ...run('11'), timing: { s: 0, t: [[9990, 170000, 1], [10000, 169900, 2]], e: 10000 } }); assert.equal(D.blockAt(thin, 9950, 10000, 100).i, 1); assert.equal(D.blockAt(thin, 10000, 10000, 0).i, 1); assert.equal(D.blockAt(thin, 5000, 10000, 100).i, 0); assert.equal(D.blockAt(thin, 10000, 20000, 0), null); assert.equal(D.blockAt(a, 100, L.end, 0), null);
+  for (const end of [1000, 11500, 22000, 60000, 181000, 240000, 20 * 60e3, 30 * 60e3]) { const t = D.ticksOf(end); assert.ok(t.length >= 1 && t.length <= 8 && t[0] === 0 && t.at(-1) <= end * 0.95, end + ': ' + t); } assert.deepEqual([D.ticksOf(181000).length, D.ticksOf(210000).length], [6, 7]); assert.equal(D.tickText(90000), '1:30');
+  assert.deepEqual(D.stopsOf(L), [3000, 3500, 5500, 7500, 9500, 11500, 185000]);
+  assert.deepEqual([D.rowOf(A, a, 3).k, D.rowOf(A, a, 0).ms, D.rowOf(A, a, 5).k, D.rowOf(A, a, 6).k, D.rowOf(B, b, 1).k, D.rowOf({ marks: '1' }, null, 0), D.rowOf({}, null, 0).k], ['missed', 2000, 'unfinished', 'none', 'none', { k: 'solved' }, 'none']);
+  const r = (k, ms) => ({ k, ms }); assert.deepEqual([D.faster(r('solved', 1000), r('solved', 2000)), D.faster(r('solved', 1000), r('solved', 1030)), D.faster(r('missed', 1), r('solved', 9)), D.faster(r('solved', 9), r('none')), D.faster(r('solved'), r('solved'))], [1, 0, -1, 1, 0]);
+  assert.deepEqual([D.countText({ errors: 1, combo: 0 }), D.countText({ errors: 2 })], ['1 mistake, best combo 0', '2 mistakes']);
+});
+
 // ---------- the rooms, on a fake clock ----------
 let T = 1.8e12;
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tinue-duel-')));
@@ -92,7 +135,7 @@ function room({ on = true, file = null } = {}) {
   opened.push(duel);
   return { db, duel, call, player, limits, file, close: () => { duel.stop(); db.close(); } };
 }
-const ones = (s) => s.split('1').length - 1;
+function ones(s) { return s.split("1").length - 1; }
 async function lobby(w, optA = {}, optB = {}) { const a = w.player('a', optA), b = w.player('b', optB); await a.create(); await b.join(a.code); await a.poll(); await b.poll(); return [a, b]; }
 // both ready, the puzzles out, acknowledged; the clock at go
 async function go(a, b) {
@@ -304,6 +347,31 @@ await test('a clock shown is never past what bonuses allow; a result is shown on
   assert.deepEqual({ ...w2.db.prepare('SELECT score, over, ms, played_at > 0 p FROM duel_results WHERE seat = 0').get() }, { score: 3, over: 'left', ms: 180000, p: 1 });
 });
 
+await test('timing: held back exactly as the marks are; only its own, only as long as they are; kept through a restart; a bad one is dropped, the marks stay; from the last poll, the leave or the result', async () => {
+  const w = room(), [a, b] = await lobby(w), [set] = await go(a, b); await a.prog('', { timing: timing('') }); await b.prog('');
+  T += 12e3; await a.prog('110', { timing: timing('110') }); await b.prog('11', { timing: timing('11') });
+  none([a.last.body, b.last.body], 'timing', 'marks', '"t":'); for (const p of [a, b]) { await p.poll({ pics: 1 }); none(p.last.body, 'timing', 'pics', set[0].id); await p.join(); none(p.last.body, 'timing', 'pics'); }
+  for (const bad of [5, 'x', { s: 0, t: [], e: null }, { ...timing('110'), s: -1 }, timing('111'), timing('110', { secs: 9 })]) await a.prog('110', { timing: bad });
+  await a.prog('1101', { timing: 'x' }); T += 9000; await a.prog('1101', { end: true, timing: timing('1101', { e: 20e3 }) }); none(a.last.body, 'timing', 'marks');
+  await b.prog('11', { timing: timing('11') }); none(b.last.body, 'timing', 'marks'); w.duel.flush();
+  await b.prog('11', { end: true }); // (no timing this time: what it said before, of the same marks, stands)
+  assert.deepEqual([b.you().run.timing, b.me().run.timing], [timing('1101', { e: 20e3 }), timing('11')]);
+  assert.ok(w.db.prepare('SELECT LENGTH(state) n FROM duel_rooms').get().n < 8000);
+  w.duel.flush(); w.close(); const w2 = room({ file: w.file }), B = w2.player('b'); Object.assign(B, { code: b.code, seat: b.seat, n: b.n, s: b.s }); await B.poll(); assert.deepEqual(B.you().run.timing, timing('1101', { e: 20e3 }));
+  // the puzzles again, for a page that was reloaded: both done, its own round, so far as either got, a few times
+  await B.poll({ pics: 2 }); assert.ok(!B.s.pics); await B.poll({ pics: 1 }); assert.deepEqual(B.s.pics, set.slice(0, 4)); let n = 1; for (let i = 0; i < 20; i++) { await B.poll({ pics: 1 }); if (B.s.pics) n++; } assert.equal(n, 8);
+  const X = w2.player('e'); await X.op('poll', { code: b.code, pics: 1 }); none(X.last.body, 'timing', 'pics', 'tps');
+  w2.db.exec('DELETE FROM duel_sets'); const A = w2.player('a'); Object.assign(A, { code: a.code, seat: a.seat, n: a.n, s: a.s }); await A.poll({ pics: 1 }); assert.deepEqual(A.s.pics, []);
+  // a player who left: the leave carries it; lost for good: what it last said, and only once it can't go on
+  const w3 = room(), [c, d] = await lobby(w3); await go(c, d); await c.prog(''); await d.prog(''); T += 9000; await c.leave({ p: { round: 1, began: true, marks: '11', left: 9, timing: timing('11', { e: 8000 }) } }); await d.prog('1', { end: true, timing: timing('1', { e: 8500 }) }); assert.deepEqual(d.you().run.timing, timing('11', { e: 8000 }));
+  const w4 = room(), [e, f] = await lobby(w4); await go(e, f); await e.prog(''); await f.prog(''); T += 9000; await e.prog('11', { left: 120e3, timing: timing('11') }); await f.prog('1', { end: true, timing: timing('1', { e: 8500 }) }); T += 21e3; await f.poll({ pics: 1 }); assert.equal(f.s.prov, true); none(f.last.body, 'timing', 'pics');
+  T += 200e3; await f.poll({ pics: 1 }); assert.deepEqual([f.s.prov, f.you().run.timing, f.s.pics?.length], [undefined, timing('11'), 2]);
+  // marks told without it (an old page, a lost poll): none, rather than another's
+  const w5 = room(), [g, h] = await lobby(w5), [s5] = await go(g, h); await g.prog(''); await h.prog(''); T += 9000; await g.prog('11', { timing: timing('11') }); await g.prog('111', { end: true }); await h.prog('1', { end: true, timing: timing('1', { e: 8000 }) }); assert.deepEqual([h.you().run.timing, h.me().run.timing], [undefined, timing('1', { e: 8000 })]);
+  T += 200e3; assert.equal((await g.result(body(s5, '1111', { timing: timing('1111', { e: 180e3 }) }))).code, 200); await h.poll(); assert.deepEqual(h.you().run.timing, timing('1111', { e: 180e3 })); assert.equal(w5.db.prepare('SELECT flags FROM duel_results WHERE seat = 0').get().flags, null);
+  const w6 = room(), [k, l] = await lobby(w6), [s6] = await go(k, l); await k.prog(''); T += 9000; await k.prog('11', { timing: timing('11') }); T += 180e3; await k.result(body(s6, '101', { timing: timing('11') })); await l.prog('1', { end: true }); await k.poll(); assert.equal(k.me().run.timing, undefined, 'a rewrite doesn\'t keep the timing of what it replaced');
+});
+
 await test('what one client can make the server store is bounded: rounds a room, starts and rooms an address, sets in all; a set whose round never began isn\'t kept; no space is "busy", never "gone"', async () => {
   const sets = (w) => w.db.prepare('SELECT COUNT(*) n FROM duel_sets').get().n;
   let w = room(), [a, b] = await lobby(w);
@@ -433,6 +501,18 @@ await test('the real server: off by default (byte for byte an unknown route); on
   const lines = log.split('\n').filter((l) => l.includes('/api/rush/duel ')); assert.ok(lines.length > 0 && lines.length < 12, 'polls aren\'t logged: ' + lines.length);
   await S.stop(child);
 });
+await test('the code before this (f2cb83cb5) takes this database and its rooms, and this takes its: the marks, without timing', async () => {
+  const old = path.join(dir, 'before'); fs.mkdirSync(old);
+  const r = spawnSync('sh', ['-c', `git archive f2cb83cb5 server shared public | tar -x -C "${old}"`], { cwd: ROOT, encoding: 'utf8' }); if (r.status) { console.log('   (skipped: no history here)'); return; }
+  const O = testServer(dir, { root: old }), P = (g) => ({ page: 'page' + g.repeat(8), guest: { gid: gid(g) }, n: 0 }), A = P('1'), B = P('2');
+  const call = async (S_, p, op, more = {}) => { const b = await (await fetch(S_.base + '/api/rush/duel', { method: 'POST', body: JSON.stringify({ op, page: p.page, guest: p.guest, code: p.code, seat: p.seat, n: ++p.n, board: true, rtt: 20, ...(p.s ? { ep: p.s.ep } : {}), ...more }) })).json(); if (b.code) { p.s = b; p.code = b.code; } if (b.seat) p.seat = b.seat; return b; };
+  let child = await S.boot(DB, { TINUE_CONTEST: '1' });
+  await call(S, A, 'create'); B.code = A.code; await call(S, B, 'join'); await call(S, A, 'poll'); await call(S, A, 'poll', { ready: true }); await call(S, B, 'poll'); await call(S, B, 'poll', { ready: true }); await call(S, A, 'poll', { have: 1 }); await call(S, B, 'poll', { have: 1 });
+  await new Promise((z) => setTimeout(z, B.s.goAt - B.s.now + 2500)); const p = (marks, x) => ({ p: { round: 1, began: true, marks, ...x } });
+  await call(S, A, 'poll', p('1', { timing: timing('1', { secs: 1 }) })); await call(S, B, 'poll', p('')); await S.stop(child); child = await O.boot(DB, { TINUE_CONTEST: '1' });
+  await call(O, A, 'poll', p('11', { timing: timing('11', { secs: 1 }), end: true })); assert.equal(A.s.seats[0].run.score, 2, 'this page with the server before'); await call(O, B, 'poll', p('1', { end: true, timing: timing('1', { secs: 1 }) })); assert.deepEqual([B.s.phase, B.s.seats[0].run.marks], ['done', '11']); none(B.s, 'timing'); await call(O, B, 'poll', { pics: 1 }); assert.ok(!B.s.pics);
+  await O.stop(child); child = await S.boot(DB, { TINUE_CONTEST: '1' }); await call(S, B, 'poll', { pics: 1 }); assert.deepEqual([B.s.phase, B.s.seats[0].run.marks, B.s.pics.length], ['done', '11', 2]); none(B.s.seats, 'timing'); await S.stop(child);
+});
 // The page's own code (public/duel.js) against that server: scripts/lib/duel-client.mjs.
 await test('two pages, public/duel.js itself: back to the duel in the same tab, Ready counts at once; Rematch too; a run offline across go; a dead board whose leave is lost; a board that never loads', async () => {
   const child = await S.boot(DB, { TINUE_CONTEST: '1' }), all = [], sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -469,6 +549,37 @@ await test('two pages, public/duel.js itself: back to the duel in the same tab, 
     ]);
   } finally { for (const c of all) await c.stop(); await S.stop(child); }
 });
+await test('the result page: lanes and cards with both players\' results; polls repaint nothing; a reload, another tab\'s storage, an old page on one side, a result that changes while it is looked at', async () => {
+  const child = await S.boot(DB, { TINUE_CONTEST: '1' }), all = [], sleep = (ms) => new Promise((r) => setTimeout(r, ms)); let g = 0x900;
+  const mk = (o = {}) => { const c = duelClient({ base: S.base, gid: (++g).toString(16).padStart(32, '0'), ...o }); all.push(c); return c; };
+  const until = async (f, what, ms = 25e3) => { const t = Date.now(); let last; while (Date.now() - t < ms) { if (await f().catch((e) => { last = e; return false; })) return; await sleep(60); } throw new Error('timed out: ' + what + (last ? '\n' + last.stack : '')); };
+  const begun = async (oa, ob) => { const a = mk(oa), b = mk(ob), code = await a.create(); await b.open(code); await until(async () => [await a.state(), await b.state()].every((z) => z.s?.phase === 'lobby' && z.s.seats.every((s) => s?.board)), 'the lobby'); await a.ready(); await b.ready(); await until(async () => (await a.state()).began && (await b.state()).began, 'go', 20e3); return [a, b, code]; };
+  try {
+    await Promise.all([
+      (async () => {
+        const [a, b, code] = await begun(); await sleep(1500); await a.solve(1); await sleep(1200); await a.solve(1); await sleep(1500); await a.miss(); await b.solve(1); await sleep(3000); await b.end(); await a.solve(2); await sleep(2500); await a.end();
+        await until(async () => /Replay/.test((await a.state()).lanes) && /Replay/.test((await b.state()).lanes), 'lanes'); let x = await a.state(), y = await b.state();
+        assert.match(x.screen, /^You won/); assert.match(y.screen, /^You lost/); assert.match(x.screen, /You 4 solved 1 mistake ?, best combo 2 Guest 1 solved 0 mistakes ?, best combo 1/); assert.deepEqual(x.s.seats, y.s.seats.map((s, i) => ({ ...s, ...(i === 0 ? { here: x.s.seats[0].here } : {}), ready: x.s.seats[i].ready, here: x.s.seats[i].here })), 'both see the same');
+        assert.equal((x.lanes.match(/data-i=/g) || []).length, 6); assert.match(x.lanes, /class="x"/); assert.match(x.read[0], /4 solved combo 2 [0-2]:\d\d/); assert.match(x.read[1], /1 solved combo 1 \d:\d\d|1 solved/);
+        assert.match(x.cards, /^\[1 picture/); assert.match(x.cards, /\[3 picture a1 .*?You ✗ missed/); assert.match(x.cards, /Guest not reached|Guest unfinished/); assert.match(y.cards, /You not reached|You unfinished/); assert.match(x.cards, /faster/); assert.match(x.cards, /combo 2, 2:\d\d left/);
+        await a.key('Home'); assert.match((await a.state()).read[0], /^0 solved combo 0 3:00$/); await a.key('PageUp'); const at = (await a.state()).read.join(); const n = x.drawn, html = x.lanes; await sleep(5000); x = await a.state(); assert.deepEqual([x.drawn, x.read.join(), x.lanes === html, x.refreshed], [n, at, true, 0], 'polls repaint nothing');
+        await a.key('Home'); await a.replay(); await until(async () => /^4 solved/.test((await a.state()).read[0]), 'replayed, a puzzle at a time', 14e3);
+        // reload: the tab's record; without it (another device), the room's puzzles; asked once
+        assert.deepEqual((await a.state()).asks, []); await a.leave(); await a.open(code); await until(async () => /Replay/.test((await a.state()).lanes), 'again'); x = await a.state(); assert.match(x.cards, /\[3 picture a1/);
+        await b.leave(); await b.forget(); await b.open(code); await until(async () => /\[5 picture/.test((await b.state()).cards), 'the room\'s puzzles'); await sleep(4500); y = await b.state(); assert.deepEqual(y.asks, [1]); assert.doesNotMatch(y.cards, /no picture/);
+        assert.ok(!(await a.tab()).join().includes('Guest')); assert.doesNotMatch((await a.state()).html, /<table/);
+      })(),
+      (async () => { // one page from before: marks and cards, no lanes, and said so
+        const [a, b] = await begun({}, { old: true }); await sleep(1500); await a.solve(2); await b.solve(1); await sleep(1500); await a.end(); await b.end();
+        await until(async () => /No replay for this duel/.test((await a.state()).screen), 'said'); const x = await a.state(); assert.match(x.cards, /\[2 picture/); assert.match(x.cards, /You ✓ solved 1.0s . Guest ✓ solved/); assert.ok(!/duel-lane/.test(x.lanes));
+      })(),
+      (async () => { // the other's result, provisional, then final, while this one looks at it
+        const [a, b] = await begun(); await sleep(1500); await a.solve(1); await b.solve(3); await sleep(1200); await b.net({ cut: true }); await a.end(); await until(async () => /The score may still change/.test((await a.state()).screen), 'provisional', 40e3);
+        const x = await a.state(); assert.match(x.screen, /^You lost/); assert.equal(x.lanes, ''); assert.equal(x.cards, ''); assert.ok(!x.s.ids); await b.end(); await b.net({ cut: false }); await until(async () => /Replay/.test((await a.state()).lanes), 'final', 30e3); assert.doesNotMatch((await a.state()).screen, /may still change/);
+      })(),
+    ]);
+  } finally { for (const c of all) await c.stop(); await S.stop(child); }
+});
 await test('the schema is additive: a database with duels boots under the code before them (git show of main), and solo works there', async () => {
   const old = path.join(dir, 'old'); fs.mkdirSync(old);
   const base = spawnSync('git', ['merge-base', 'HEAD', '775799a7d'], { cwd: ROOT, encoding: 'utf8' }).stdout.trim();
@@ -488,6 +599,7 @@ await test('the page\'s side: solo posts and reads nothing of a duel\'s; duel.js
   assert.match(rush, /begin\(puzzles, hooks\) \{[\s\S]{0,200}puzzles: puzzles\.map\(turned\)/); assert.match(rush, /if \(DUEL && DUEL_ARG\.test\(arg/); assert.match(rush, /if \(DUEL\) buildDuel\(\);/); assert.match(rush, /async function startDuel\(\) \{\n  const g = \+\+gen,/);
   assert.match(rush, /if \(duelMod\?\.playingNow\(\)\) return history\.replaceState/); assert.match(duel, /const link = \(\) => location\.origin \+ K\.base\(\) \+ '#\/rush\/'/);
   assert.match(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), /\.enter\(\{ frame: board, arg, app: APP \}\)/); assert.match(fs.readFileSync(path.join(ROOT, 'public/api.js'), 'utf8'), /&& path !== '\/api\/rush\/duel'\) reportSlow/);
+  const view = fs.readFileSync(path.join(ROOT, 'public/duel-result.js'), 'utf8'); assert.doesNotMatch(view + duel, /localStorage|history\.(push|replace)State/); assert.doesNotMatch(view, /api|fetch\(/, 'the result page asks nothing of its own'); assert.match(rush, /cardHTML\(rec, i\)\)\.join/); assert.match(rush, /lookBack\(rec\) : null/);
   assert.deepEqual(R.queueOf([{ t: T, body: { run: 'x.y.z|1' } }], T).length, 1);
 });
 
