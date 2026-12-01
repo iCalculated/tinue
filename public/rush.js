@@ -471,7 +471,7 @@ const duelKit = { $, esc, R, api, store, gid: guestId, section, SAYS, flash, say
   end() { if (st?.duel) { clearInterval(st.timer); st = null; dropHeld(); } board.ui({ disableBoard: true }); board.giveBack(); },
   home() { if (location.hash === '#/rush') renderStart(); else location.hash = '#/rush'; },
   // the end screen's cards and their dialog, for the duel's result (o: cardHTML, lookBack)
-  card: cardHTML, lookBack, paintTheme, sec: (ms) => sec(ms), reducedMotion,
+  card: cardHTML, lookBack, pic: picHTML, paintTheme, sec: (ms) => sec(ms),
 };
 
 // Each puzzle of a run is shown under one of the board's 8 symmetries, picked here at random (shared/sym.js), so a
@@ -1072,12 +1072,13 @@ const orientOf = () => board?.frameM?.() || [1, 0, 0, 1]; // (PTN Ninja's own tu
 const viewOf = (q) => { try { return R.review(q, q); } catch { return null; } }; // (a stored position that doesn't parse: nothing to draw)
 function picHTML(q) { const v = viewOf(q); return v ? pictureHTML(picture(v, orientOf())) : '<div class="rush-pic none"></div>'; }
 // o (a duel's result: duel-result.js): { look: the dialog's id, cards: the list's, cls(i), res(i): a card's class and what
-// stands in its result's place, extra(i): the same in the dialog, shown(i): told when the dialog shows one, tab: links open
+// stands in its result's place, extra(i): the same in the dialog, shown(i): told when the dialog shows one, back(i): what gets
+// the focus when it closes there (none: the card), tab: links open
 // a new tab (the page stays) }. Without a picture (no tps) a card only says what it says.
 function cardHTML(rec, i, o = null) {
   const r = rec.puzzles[i], m = o ? { cls: o.cls(i) } : R.resultMark(r), pic = !o || r.tps != null;
-  return `<li class="rush-card ${m.cls}" data-i="${i}"><button type="button" class="rush-res"${pic ? ` aria-haspopup="dialog" aria-expanded="false" aria-controls="${o?.look ?? 'rush-look'}"` : ''}>
-    ${pic ? picHTML(r) : ''}<span class="rush-card-res"><span class="sr-only">Puzzle ${i + 1}, </span>${o ? o.res(i) : resultHTML(r)}</span></button>
+  return `<li class="rush-card ${m.cls}" data-i="${i}"><${pic ? 'button type="button"' : 'div'} class="rush-res"${pic ? ` aria-haspopup="dialog" aria-expanded="false" aria-controls="${o?.look ?? 'rush-look'}"` : ''}>
+    ${pic ? picHTML(r) : ''}<span class="rush-card-res"><span class="sr-only">Puzzle ${i + 1}, </span>${o ? o.res(i) : resultHTML(r)}</span></${pic ? 'button' : 'div'}>
     <p class="rush-card-meta"><a href="${esc(R.puzzleLink(r))}"${o?.tab ? ' target="_blank" rel="noopener"' : ''}>#${esc(r.id)}</a>${o ? '' : `<span><span class="sr-only">rated </span>${Math.round(r.rating)}</span><span>${sec(r.ms)}</span>`}</p></li>`;
 }
 // The words under the larger picture: whose turn it was, what was played, what the move was, how a play-out ended.
@@ -1129,7 +1130,7 @@ function lookBack(rec, o = null) {
   };
   // (Previous or Next turned off at the end of the run: the focus moves to the other, not out of the dialog)
   const go = (d) => { const i = at + d; if (i < 0 || i >= n) return; show(i); (d < 0 ? (i ? $(`#${P}-prev`) : $(`#${P}-next`)) : (i < n - 1 ? $(`#${P}-next`) : $(`#${P}-prev`)))?.focus(); };
-  dlg.addEventListener('close', () => { const b = btn(at); b?.setAttribute('aria-expanded', 'false'); at = -1; b?.focus(); if (noted()?.dlg && !leaving) note({ ...noted(), dlg: false }); });
+  dlg.addEventListener('close', () => { const b = btn(at), to = o?.back?.(at); b?.setAttribute('aria-expanded', 'false'); at = -1; (to ?? b)?.focus(); if (noted()?.dlg && !leaving) note({ ...noted(), dlg: false }); });
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }); // (the backdrop)
   dlg.addEventListener('keydown', (e) => {
     if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.target.closest?.('a')) return;
@@ -1137,7 +1138,7 @@ function lookBack(rec, o = null) {
   });
   const bind = () => { for (const li of list.querySelectorAll('.rush-card')) {
     const i = +li.dataset.i;
-    li.querySelector('.rush-res').onclick = () => { if (o && rec.puzzles[i].tps == null) return o.shown(i); show(i); if (!dlg.open) dlg.showModal(); $(`#${P}-x`).focus(); };
+    li.querySelector('.rush-res').onclick = () => { if (o && rec.puzzles[i].tps == null) return; show(i); if (!dlg.open) dlg.showModal(); $(`#${P}-x`).focus(); };
     if (o?.tab) continue;
     noteLink(li.querySelector('a'), rec.puzzles[i]);
     li.querySelector('a').addEventListener('click', (e) => { if (!(e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) leftAt(i, false); });

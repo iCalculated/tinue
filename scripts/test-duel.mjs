@@ -68,33 +68,38 @@ await test('timing: built from a run, read back, and refused when anything about
   assert.deepEqual(D.timingOf([], [], { go: 5, began: 9, end: 100 }), { s: 4, t: [], e: 95 }); assert.equal(D.timingOf(Array(140).fill(res[0]), Array(140).fill(9e3), { go: 0, began: 0 }).t.length, 100);
   const ok = timing('11011111', { w: 2 }), bad = (f, marks = '11011111', max) => { const x = structuredClone(ok); f(x); return D.cleanTiming(x, marks, max); };
   assert.deepEqual(bad(() => {}), ok); assert.equal(bad(() => {}, '11011111', 15999), null, 'past now'); assert.equal(bad(() => {}, '1101111'), null); assert.equal(bad(() => {}, '11111111'), null, 'the combo says a miss');
-  for (const f of [(x) => { x.s = -1; }, (x) => { x.s = 1.5; }, (x) => { x.s = 3000; }, (x) => { x.t[3][0] = 100; }, (x) => { x.t[3][0] = '9'; }, (x) => { x.t[7][0] = 1e9; }, (x) => { x.t[1][1] = 1e9; }, (x) => { x.t[1][1] = -1; }, (x) => { x.t[1][1] = NaN; }, (x) => { x.t[1][2] = 2; }, (x) => { x.t[1][2] = 900; }, (x) => { x.t[2][2] = 1; },
+  for (const f of [(x) => { x.s = -1; }, (x) => { x.s = 1.5; }, (x) => { x.s = 3000; }, (x) => { x.t[3][0] = 100; }, (x) => { x.t[3][0] = '9'; }, (x) => { x.t[7][0] = 1e9; }, (x) => { x.t[1][1] = 1e9; }, (x) => { x.t[1][1] = -1; }, (x) => { x.t[1][1] = NaN; }, (x) => { x.t[1][2] = 2; }, (x) => { x.t[1][2] = 900; }, (x) => { x.s = 30001; }, (x) => { for (const q of x.t) q[0] += 30 * 60e3; }, (x) => { x.t[2][2] = 1; },
     (x) => { x.t[2].push(1); }, (x) => { x.t[2] = null; }, (x) => { x.t = {}; }, (x) => { x.t = null; }, (x) => { x.e = 5; }, (x) => { x.e = 'x'; }, (x) => { x.e = 1e9; }, (x) => { x.t.pop(); }]) assert.equal(bad(f), null, String(f));
   for (const x of [null, undefined, 5, 'x', [], {}]) assert.equal(D.cleanTiming(x, ''), null);
+  { const huge = (n, c) => ({ s: 0, t: Array.from({ length: n }, (_, i) => [(i + 1) * 2000, Math.min(D.clockMax(i + 1), 180000), (i + 1) * c]), e: null }); assert.ok(D.cleanTiming(huge(50, 2), '1'.repeat(50))); assert.equal(D.cleanTiming(huge(50, 61), '1'.repeat(50)), null); const x = huge(50, 40); x.t[49][1] = D.clockMax(50) + 1; assert.equal(D.cleanTiming(x, '1'.repeat(50)), null, 'a clock no run has'); x.t[49][1] = 1200001; assert.equal(D.cleanTiming(x, '1'.repeat(50)), null); }
   assert.deepEqual(D.cleanTiming({ ...ok, z: 'extra' }, '11011111'), ok, 'nothing else is kept'); assert.ok(JSON.stringify(timing('1'.repeat(100), { secs: 4 })).length < 2400);
 });
-await test('lanes: blocks on one clock from go, the readout at any time, thin blocks, the axis, the shades at the bonuses, the rows', () => {
+await test('lanes: blocks on one clock from go, a late start, a pause, the end; drawn so that none hides another; what is hit; where the panel goes; the axis, the shades at the bonuses, the rows', () => {
   for (const a of D.SHADES) assert.ok(R.bonusAt(a) > 0); assert.deepEqual([0, 4, 5, 11, 12, 19, 20, 29, 30, 200].map(D.shadeOf), [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
   const run = (marks, x = {}, over = 'done') => ({ marks, over, score: ones(marks), errors: marks.length - ones(marks), timing: timing(marks, x) });
   const A = run('11101', { s: 1500, e: 185000 }), B = run('1', { secs: 3 }, 'left'), L = D.lanesOf(A, B), [a, b] = L.lanes;
-  assert.deepEqual([L.end, a.start, a.end, b.end], [185000, 1500, 185000, 3000]); assert.deepEqual(a.blocks.map((x) => [x.from, x.to, x.ok, x.combo, x.solved]), [[1500, 3500, true, 1, 1], [3500, 5500, true, 2, 2], [5500, 7500, true, 3, 3], [7500, 9500, false, 0, 3], [9500, 11500, true, 1, 4]]);
-  const at = (l, t) => { const x = D.laneAt(l, t); return [x.solved, x.combo, x.left == null ? x.word : Math.round(x.left)]; };
-  assert.deepEqual([0, 1500, 2500, 3500, 8500, 9500, 11500, 185000, 1e9].map((t) => at(a, t)), [[0, 0, 180000], [0, 0, 180000], [0, 0, 179000], [1, 1, 178000], [3, 3, 173000], [3, 0, 162000], [4, 1, 160000], [4, 1, 0], [4, 1, 0]]);
-  assert.deepEqual([0, 2000, 2999, 3000, 9000].map((t) => at(b, t)), [[0, 0, 180000], [0, 0, 178000], [0, 0, 177001], [1, 1, 'Left'], [1, 1, 'Left']]);
-  const held = D.laneOf({ ...run('1'), timing: { s: 0, t: [[60000, 177000, 1]], e: null } }); assert.deepEqual(at(held, 30000), [0, 0, 178500], 'an engine\'s pause isn\'t clock lost'); assert.equal(held.end, 237000, 'no end said: the clock run out');
-  const bonus = D.laneOf(run('11111')); assert.deepEqual([at(bonus, 9999)[2], at(bonus, 10000)[2]], [170001, 173000]);
-  const emptied = D.laneOf({ ...run('0'), timing: { s: 0, t: [[176000, 0, 0]], e: 176000 } }); assert.deepEqual([at(emptied, 175999)[2] < 10100, at(emptied, 176000)], [true, [0, 0, 0]]);
+  assert.deepEqual([L.end, a.start, a.end, b.end], [185000, 1500, 185000, 3000]); assert.deepEqual(a.blocks.map((x) => [x.i, x.from, x.to, x.ok, x.combo, x.clock]), [[0, 1500, 3500, true, 1, 178000], [1, 3500, 5500, true, 2, 176000], [2, 5500, 7500, true, 3, 174000], [3, 7500, 9500, false, 0, 162000], [4, 9500, 11500, true, 1, 160000]]);
+  const held = D.laneOf({ ...run('1'), timing: { s: 0, t: [[60000, 177000, 1]], e: null } }); assert.deepEqual([held.blocks[0].to - held.blocks[0].from, held.end], [60000, 237000], 'wall time, an engine\'s pause in it; no end said: the clock run out');
+  assert.deepEqual([D.laneOf({ ...run(''), timing: { s: 0, t: [], e: null } }).end, D.laneOf({ ...run('1'), timing: { s: 0, t: [[1190e3, 150000, 1]], e: null } }).end], [180000, D.TIMING_MAX]);
+  assert.deepEqual([D.endOf({ s: 0, t: [[5000, 60000, 1]] }, 12000), D.endOf({ s: 0, t: [[5000, 60000, 1]] }, 99e3), D.endOf({ s: 0, t: [[5000, 60000, 1]] }, 10), D.endOf({ s: 7, t: [] }, 5)], [12000, 65000, 5000, 7]);
   // none, no timing, never begun
   assert.equal(D.laneOf({ marks: '11', over: 'done' }), null); assert.equal(D.laneOf({ over: 'done' }), null); assert.equal(D.lanesOf({ marks: '11', over: 'done' }, A), null);
-  const never = D.laneOf({ marks: '', over: 'left', never: true }); assert.deepEqual([never.blocks, at(never, 50)], [[], [0, 0, 'Didn’t start']]); assert.ok(D.lanesOf(A, { marks: '', over: 'left', never: true })); assert.equal(D.lanesOf(run(''), run('')), null);
-  assert.equal(at(D.laneOf({ marks: '', over: 'done' }), 9)[2], ''); assert.deepEqual(at(D.laneOf(run('', { e: 180000 })), 90000), [0, 0, 90000]);
-  // what is hit
-  const thin = D.laneOf({ ...run('11'), timing: { s: 0, t: [[9990, 170000, 1], [10000, 169900, 2]], e: 10000 } }); assert.equal(D.blockAt(thin, 9950, 10000, 100).i, 1); assert.equal(D.blockAt(thin, 10000, 10000, 0).i, 1); assert.equal(D.blockAt(thin, 5000, 10000, 100).i, 0); assert.equal(D.blockAt(thin, 10000, 20000, 0), null); assert.equal(D.blockAt(a, 100, L.end, 0), null);
+  assert.deepEqual(D.laneOf({ marks: '', over: 'left', never: true }).blocks, []); assert.ok(D.lanesOf(A, { marks: '', over: 'left', never: true })); assert.equal(D.lanesOf(run(''), run('')), null);
+  // drawn: true edges where there is room; else in order, inside the lane, each with a width, a mistake's and the last's wider; and each is hit where it is drawn
+  const near = (x, y, e = 1e-6) => assert.ok(Math.abs(x - y) <= e, x + ' ' + y); D.layout(a.blocks, L.end, 1850).forEach((o, k) => { near(o.x, a.blocks[k].from / 100); near(o.x + o.w, a.blocks[k].to / 100); });
+  for (const [n, pace, W, end] of [[95, 1100, 288, 234e3], [95, 400, 608, 234e3], [100, 5, 288, 300e3], [100, 0, 120, 1000], [40, 4500, 608, 180e3], [1, 0, 288, 1000], [30, 900, 288, 27e3]]) for (const bad of [[], [6, 13, 20, n - 2], [...Array(n).keys()]]) {
+    const bl = Array.from({ length: n }, (_, i) => ({ i, ok: !bad.includes(i), from: i * pace, to: (i + 1) * pace })), o = D.layout(bl, end, W), sum = bl.reduce((s, x, k) => s + (k === n - 1 ? 4 : x.ok ? 1.5 : 3), 0), fit = Math.min(1, W / sum);
+    o.forEach((x, k) => { assert.ok(x.w >= (k === n - 1 ? 4 : bl[k].ok ? 1.5 : 3) * fit - 1e-6, [n, pace, W, k, x.w].join()); assert.ok(x.x >= -1e-6 && x.x + x.w <= W + 1e-6); if (k) assert.ok(x.x >= o[k - 1].x + o[k - 1].w - 1e-6); assert.equal(D.blockAt(o, x.x + x.w / 2), k); });
+  }
+  const last = [{ ok: true, from: 0, to: 9990 }, { ok: true, from: 9990, to: 10000 }]; const z = D.layout(last, 10000, 300); near(z[1].x, 296); near(z[0].x + z[0].w, 296);
+  const gap = [{ x: 10, w: 5 }, { x: 18, w: 2 }, { x: 40, w: 10 }]; assert.deepEqual([0, 9, 10, 14.9, 15.2, 17, 19, 25, 29, 35, 60, 63].map((x) => D.blockAt(gap, x, 12)), [0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, -1]); assert.equal(D.blockAt(gap, 30, 2), -1); assert.equal(D.blockAt([], 3, 99), -1);
+  // the panel: on screen, off the lanes, a useful picture where there is room, gone where there is none
+  for (const vw of [320, 390, 500, 768, 1280]) for (const vh of [568, 700, 800, 844]) for (const top of [-60, 60, 200, 300, 500]) for (const mid of [0, 20, vw / 2, vw]) { const q = { top, bottom: top + 130 }, p = D.panelAt(q, mid, vw, vh), room = Math.max(vh - q.bottom, top) - 14;
+    if (!p) { assert.ok(room < 120); continue; } assert.ok(p.left >= 8 && p.left + p.w <= vw - 8, JSON.stringify([vw, p])); assert.ok(p.pic + 18 + (p.row || !p.pic ? 0 : 104) <= room + 1e-6 && (p.pic === 0 || p.pic >= 80), JSON.stringify([vw, vh, top, p])); if (room >= 365 && vw >= 390 || room >= 258 && vw >= 500) assert.equal(p.pic, 240); assert.equal(p.below || top - 14 > vh - q.bottom - 14, true); }
   for (const end of [1000, 11500, 22000, 60000, 181000, 240000, 20 * 60e3, 30 * 60e3]) { const t = D.ticksOf(end); assert.ok(t.length >= 1 && t.length <= 8 && t[0] === 0 && t.at(-1) <= end * 0.95, end + ': ' + t); } assert.deepEqual([D.ticksOf(181000).length, D.ticksOf(210000).length], [6, 7]); assert.equal(D.tickText(90000), '1:30');
-  assert.deepEqual(D.stopsOf(L), [3000, 3500, 5500, 7500, 9500, 11500, 185000]);
   assert.deepEqual([D.rowOf(A, a, 3).k, D.rowOf(A, a, 0).ms, D.rowOf(A, a, 5).k, D.rowOf(A, a, 6).k, D.rowOf(B, b, 1).k, D.rowOf({ marks: '1' }, null, 0), D.rowOf({}, null, 0).k], ['missed', 2000, 'unfinished', 'none', 'none', { k: 'solved' }, 'none']);
-  const r = (k, ms) => ({ k, ms }); assert.deepEqual([D.faster(r('solved', 1000), r('solved', 2000)), D.faster(r('solved', 1000), r('solved', 1030)), D.faster(r('missed', 1), r('solved', 9)), D.faster(r('solved', 9), r('none')), D.faster(r('solved'), r('solved'))], [1, 0, -1, 1, 0]);
-  assert.deepEqual([D.countText({ errors: 1, combo: 0 }), D.countText({ errors: 2 })], ['1 mistake, best combo 0', '2 mistakes']);
+  const r = (k, ms) => ({ k, ms }); assert.deepEqual([D.faster(r('solved', 1000), r('solved', 2000)), D.faster(r('solved', 1000), r('solved', 1030)), D.faster(r('missed', 1), r('solved', 9)), D.faster(r('solved', 9), r('none')), D.faster(r('solved'), r('solved')), D.faster(r('solved', 5), r('solved'))], [1, 0, -1, 1, 0, 0]);
+  assert.deepEqual([D.countsOf({ score: 3, errors: 1, combo: 0 }), D.countsOf({ score: 0, errors: 2 })], [[[3, 'solved'], [1, 'mistake'], ['best combo', 0]], [[0, 'solved'], [2, 'mistakes']]]);
 });
 
 // ---------- the rooms, on a fake clock ----------
@@ -355,11 +360,11 @@ await test('timing: held back exactly as the marks are; only its own, only as lo
   await a.prog('1101', { timing: 'x' }); T += 9000; await a.prog('1101', { end: true, timing: timing('1101', { e: 20e3 }) }); none(a.last.body, 'timing', 'marks');
   await b.prog('11', { timing: timing('11') }); none(b.last.body, 'timing', 'marks'); w.duel.flush();
   await b.prog('11', { end: true }); // (no timing this time: what it said before, of the same marks, stands)
-  assert.deepEqual([b.you().run.timing, b.me().run.timing], [timing('1101', { e: 20e3 }), timing('11')]);
+  assert.deepEqual([b.you().run.timing, b.me().run.timing], [timing('1101', { e: 20e3 }), timing('11', { e: 21e3 })], 'an end it didn\'t give is when the room heard it was over');
   assert.ok(w.db.prepare('SELECT LENGTH(state) n FROM duel_rooms').get().n < 8000);
   w.duel.flush(); w.close(); const w2 = room({ file: w.file }), B = w2.player('b'); Object.assign(B, { code: b.code, seat: b.seat, n: b.n, s: b.s }); await B.poll(); assert.deepEqual(B.you().run.timing, timing('1101', { e: 20e3 }));
   // the puzzles again, for a page that was reloaded: both done, its own round, so far as either got, a few times
-  await B.poll({ pics: 2 }); assert.ok(!B.s.pics); await B.poll({ pics: 1 }); assert.deepEqual(B.s.pics, set.slice(0, 4)); let n = 1; for (let i = 0; i < 20; i++) { await B.poll({ pics: 1 }); if (B.s.pics) n++; } assert.equal(n, 8);
+  await B.poll({ pics: 2 }); assert.ok(!B.s.pics); await B.poll({ pics: 1 }); assert.deepEqual(B.s.pics, set.slice(0, 4)); let n = 1; for (let i = 0; i < 20; i++) { await B.poll({ pics: 1 }); if (B.s.pics) n++; } assert.equal(n, 8); T += 600e3; await B.poll({ pics: 1 }); assert.equal(B.s.pics?.length, 4, 'not for good');
   const X = w2.player('e'); await X.op('poll', { code: b.code, pics: 1 }); none(X.last.body, 'timing', 'pics', 'tps');
   w2.db.exec('DELETE FROM duel_sets'); const A = w2.player('a'); Object.assign(A, { code: a.code, seat: a.seat, n: a.n, s: a.s }); await A.poll({ pics: 1 }); assert.deepEqual(A.s.pics, []);
   // a player who left: the leave carries it; lost for good: what it last said, and only once it can't go on
@@ -368,7 +373,10 @@ await test('timing: held back exactly as the marks are; only its own, only as lo
   T += 200e3; await f.poll({ pics: 1 }); assert.deepEqual([f.s.prov, f.you().run.timing, f.s.pics?.length], [undefined, timing('11'), 2]);
   // marks told without it (an old page, a lost poll): none, rather than another's
   const w5 = room(), [g, h] = await lobby(w5), [s5] = await go(g, h); await g.prog(''); await h.prog(''); T += 9000; await g.prog('11', { timing: timing('11') }); await g.prog('111', { end: true }); await h.prog('1', { end: true, timing: timing('1', { e: 8000 }) }); assert.deepEqual([h.you().run.timing, h.me().run.timing], [undefined, timing('1', { e: 8000 })]);
-  T += 200e3; assert.equal((await g.result(body(s5, '1111', { timing: timing('1111', { e: 180e3 }) }))).code, 200); await h.poll(); assert.deepEqual(h.you().run.timing, timing('1111', { e: 180e3 })); assert.equal(w5.db.prepare('SELECT flags FROM duel_results WHERE seat = 0').get().flags, null);
+  T += 200e3; assert.equal((await g.result(body(s5, '1111', { timing: timing('1111', { e: 9000 }) }))).code, 200); await h.poll(); assert.deepEqual(h.you().run.timing, timing('1111', { e: 9000 })); assert.equal(w5.db.prepare('SELECT flags FROM duel_results WHERE seat = 0').get().flags, null);
+  // a forged timing without an end, and a result long after: the axis stays as long as the run was
+  const w7 = room(), [m, q] = await lobby(w7), [s7] = await go(m, q); await m.prog(''); await q.prog(''); T += 9000; await m.prog('1', { end: true, timing: { s: 0, t: [[8000, 182000 - 10000, 1]], e: null } }); const e7 = q.s && (await q.prog('1', { end: true, timing: timing('1', { e: 8500 }) }), q.you().run.timing.e); assert.ok(e7 >= 8000 && e7 <= 16000, String(e7));
+  T += 400e3; await m.result(body(s7, '1', { timing: { s: 0, t: [[390000, 170000, 1]], e: 390000 } })); await q.poll(); assert.deepEqual(q.you().run.timing, { s: 0, t: [[8000, 172000, 1]], e: e7 }, 'times past the run\'s end don\'t replace it');
   const w6 = room(), [k, l] = await lobby(w6), [s6] = await go(k, l); await k.prog(''); T += 9000; await k.prog('11', { timing: timing('11') }); T += 180e3; await k.result(body(s6, '101', { timing: timing('11') })); await l.prog('1', { end: true }); await k.poll(); assert.equal(k.me().run.timing, undefined, 'a rewrite doesn\'t keep the timing of what it replaced');
 });
 
@@ -558,24 +566,24 @@ await test('the result page: lanes and cards with both players\' results; polls 
     await Promise.all([
       (async () => {
         const [a, b, code] = await begun(); await sleep(1500); await a.solve(1); await sleep(1200); await a.solve(1); await sleep(1500); await a.miss(); await b.solve(1); await sleep(3000); await b.end(); await a.solve(2); await sleep(2500); await a.end();
-        await until(async () => /Replay/.test((await a.state()).lanes) && /Replay/.test((await b.state()).lanes), 'lanes'); let x = await a.state(), y = await b.state();
-        assert.match(x.screen, /^You won/); assert.match(y.screen, /^You lost/); assert.match(x.screen, /You 4 solved 1 mistake ?, best combo 2 Guest 1 solved 0 mistakes ?, best combo 1/); assert.deepEqual(x.s.seats, y.s.seats.map((s, i) => ({ ...s, ...(i === 0 ? { here: x.s.seats[0].here } : {}), ready: x.s.seats[i].ready, here: x.s.seats[i].here })), 'both see the same');
-        assert.equal((x.lanes.match(/data-i=/g) || []).length, 6); assert.match(x.lanes, /class="x"/); assert.match(x.read[0], /4 solved combo 2 [0-2]:\d\d/); assert.match(x.read[1], /1 solved combo 1 \d:\d\d|1 solved/);
+        const up = async (c) => /duel-lane-1/.test((await c.state()).lanes);
+        await until(async () => await up(a) && await up(b), 'lanes'); let x = await a.state(), y = await b.state();
+        assert.match(x.screen, /^You won/); assert.match(y.screen, /^You lost/); assert.deepEqual([x.read, y.read], [['4 solved 1 mistake best combo 2', '1 solved 0 mistakes best combo 1'], ['1 solved 0 mistakes best combo 1', '4 solved 1 mistake best combo 2']]); assert.deepEqual(x.s.seats, y.s.seats.map((s, i) => ({ ...s, ready: x.s.seats[i].ready, here: x.s.seats[i].here })), 'both see the same');
+        assert.equal((x.lanes.match(/data-i=/g) || []).length, 6); assert.match(x.lanes, /class="x"/); assert.match(x.lanes, /aria-label="Puzzle 3, rated \d+\. You missed [\d.]+s, combo 0, 2:\d\d left\. Guest (not reached|unfinished)"/); assert.doesNotMatch(x.lanes + x.html, /eplay|playhead|slider/);
         assert.match(x.cards, /^\[1 picture/); assert.match(x.cards, /\[3 picture a1 .*?You ✗ missed/); assert.match(x.cards, /Guest not reached|Guest unfinished/); assert.match(y.cards, /You not reached|You unfinished/); assert.match(x.cards, /faster/); assert.match(x.cards, /combo 2, 2:\d\d left/);
-        await a.key('Home'); assert.match((await a.state()).read[0], /^0 solved combo 0 3:00$/); await a.key('PageUp'); const at = (await a.state()).read.join(); const n = x.drawn, html = x.lanes; await sleep(5000); x = await a.state(); assert.deepEqual([x.drawn, x.read.join(), x.lanes === html, x.refreshed], [n, at, true, 0], 'polls repaint nothing');
-        await a.key('Home'); await a.replay(); await until(async () => /^4 solved/.test((await a.state()).read[0]), 'replayed, a puzzle at a time', 14e3);
+        const n = x.drawn, html = x.lanes; await sleep(5000); x = await a.state(); assert.deepEqual([x.drawn, x.lanes === html, x.refreshed], [n, true, 0], 'polls repaint nothing');
         // reload: the tab's record; without it (another device), the room's puzzles; asked once
-        assert.deepEqual((await a.state()).asks, []); await a.leave(); await a.open(code); await until(async () => /Replay/.test((await a.state()).lanes), 'again'); x = await a.state(); assert.match(x.cards, /\[3 picture a1/);
+        assert.deepEqual((await a.state()).asks, []); await a.leave(); await a.open(code); await until(() => up(a), 'again'); x = await a.state(); assert.match(x.cards, /\[3 picture a1/);
         await b.leave(); await b.forget(); await b.open(code); await until(async () => /\[5 picture/.test((await b.state()).cards), 'the room\'s puzzles'); await sleep(4500); y = await b.state(); assert.deepEqual(y.asks, [1]); assert.doesNotMatch(y.cards, /no picture/);
         assert.ok(!(await a.tab()).join().includes('Guest')); assert.doesNotMatch((await a.state()).html, /<table/);
       })(),
       (async () => { // one page from before: marks and cards, no lanes, and said so
         const [a, b] = await begun({}, { old: true }); await sleep(1500); await a.solve(2); await b.solve(1); await sleep(1500); await a.end(); await b.end();
-        await until(async () => /No replay for this duel/.test((await a.state()).screen), 'said'); const x = await a.state(); assert.match(x.cards, /\[2 picture/); assert.match(x.cards, /You ✓ solved 1.0s . Guest ✓ solved/); assert.ok(!/duel-lane/.test(x.lanes));
+        await until(async () => /No times for this duel/.test((await a.state()).screen), 'said'); const x = await a.state(); assert.match(x.cards, /\[2 picture/); assert.match(x.cards, /You ✓ solved 1.0s . Guest ✓ solved/); assert.ok(!/duel-lane-\d/.test(x.lanes)); assert.match(x.read[0], /^2 solved 0 mistakes best combo 2$/);
       })(),
       (async () => { // the other's result, provisional, then final, while this one looks at it
         const [a, b] = await begun(); await sleep(1500); await a.solve(1); await b.solve(3); await sleep(1200); await b.net({ cut: true }); await a.end(); await until(async () => /The score may still change/.test((await a.state()).screen), 'provisional', 40e3);
-        const x = await a.state(); assert.match(x.screen, /^You lost/); assert.equal(x.lanes, ''); assert.equal(x.cards, ''); assert.ok(!x.s.ids); await b.end(); await b.net({ cut: false }); await until(async () => /Replay/.test((await a.state()).lanes), 'final', 30e3); assert.doesNotMatch((await a.state()).screen, /may still change/);
+        const x = await a.state(); assert.match(x.screen, /^You lost/); assert.ok(!/duel-lane-\d|No times/.test(x.lanes)); assert.deepEqual(x.read, ['1 solved 0 mistakes', '3 solved 0 mistakes']); assert.equal(x.cards, ''); assert.ok(!x.s.ids); await b.end(); await b.net({ cut: false }); await until(async () => /duel-lane-1/.test((await a.state()).lanes), 'final', 30e3); assert.doesNotMatch((await a.state()).screen, /may still change/);
       })(),
     ]);
   } finally { for (const c of all) await c.stop(); await S.stop(child); }

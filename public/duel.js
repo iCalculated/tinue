@@ -258,7 +258,7 @@ const who = (x, mine = false, sub = '') => `<th scope="row"><span class="duel-na
 // ---------- the result ----------
 function result() {
   const s = C.s, a = me(), b = you(), o = D.outcome(a.run, b.run), key = 'result' + s.round;
-  // Painted once a round; what polls change is written in its place (the playhead, an open dialog and the focus stay).
+  // Painted once a round; what polls change is written in its place (the panel, an open dialog and the focus stay).
   if (C.key !== key) {
     screen(key, `<div class="duel-res"><h1 tabindex="-1" id="duel-h">${D.headText(o.win)}</h1><div id="duel-notes"></div><div class="duel-vs" id="duel-vs"></div>
       <p class="muted flush" id="duel-sent" role="status"></p>
@@ -271,8 +271,8 @@ function result() {
   }
   text('#duel-h', D.headText(o.win));
   set('#duel-notes', `${o.by === 'errors' ? '<p class="muted flush">Decided on mistakes.</p>' : ''}${s.prov ? `<p class="muted flush">${lostWho(a, b)} lost connection. The score may still change.</p>` : ''}${C.down ? `<p class="rush-err">${K.esc(K.SAYS.stopped)}</p>` : ''}`);
-  set('#duel-vs', [[a, 'you', 'You'], [b, 'them', nameOf(b)]].map(([x, cls, name]) => `<div class="${cls}"><span class="duel-name">${K.esc(name)}</span><b>${x.run.score}<span class="sr-only"> solved</span></b>${D.leftText(x.run) ? `<small>${D.leftText(x.run)}</small>` : ''}<span class="muted">${D.countText(x.run).split(', ').map((t) => `<span>${t}</span>`).join(', ')}</span></div>`).join(''));
-  if (s.ids) try { C.view.update({ runs: [a.run, b.run], names: ['You', nameOf(b)], ids: s.ids, puzzles: puzzlesOf(s.ids, a.run) }); } catch (e) { console.warn(e); } // (the scores and Rematch stand without it)
+  set('#duel-vs', [[a, 'you', 'You'], [b, 'them', nameOf(b)]].map(([x, cls, name]) => `<div class="${cls}"><span class="duel-name">${K.esc(name)}</span><b>${x.run.score}<span class="sr-only"> solved</span></b>${D.leftText(x.run) ? `<small>${D.leftText(x.run)}</small>` : ''}</div>`).join(''));
+  try { C.view.update({ runs: [a.run, b.run], names: ['You', nameOf(b)], ids: s.ids ?? [], puzzles: s.ids ? puzzlesOf(s.ids, a.run) : [] }); } catch (e) { console.warn(e); } // (the scores and Rematch stand without it)
   const gone = s.phase === 'closed' || b.here === 'gone' || b.here === 'away', rb = $('#duel-rematch');
   const up = C.board && K.frameUp();
   if (!gone && !s.off) boardCheck();
@@ -303,17 +303,22 @@ function puzzlesOf(ids, mine) {
     if (m != null) try { answer = K.R.answerAt(p); } catch {}
     return { id, rating: p.rating, solved: m === '1', skipped: true, nomove: true, ms: 0, answer, size: p.size, tps: p.tps, komi: p.komi || 0, ...(p.last ? { last: p.last } : {}), sym: p.sym ?? 0 };
   });
-  if (list.some((p) => p.tps == null)) askPics(r);
+  if (list.some((p) => p.tps == null)) askPics(r, ids.length);
   return list;
 }
-async function askPics(round) {
+// (again when the other's late result brings more of them; when it has none to give, ever less often)
+async function askPics(round, n) {
   const c = C, w = c.pics?.round === round ? c.pics : null, now = performance.now();
-  if (w && (w.busy || w.list || w.tries > 3 || now - w.at < 3000)) return;
-  const p = c.pics = { round, busy: true, list: null, tries: (w?.tries ?? 0) + 1, at: now }, again_ = () => { if (C === c && c.key === 'result' + round && c.s.round === round) result(); };
+  if (w && (w.busy || w.list?.length >= n)) return;
+  const tries = w && w.n >= n ? w.tries : 0, gap = [3e3, 30e3, 120e3][tries - 1] ?? 300e3;
+  const again_ = () => { if (C === c && c.key === 'result' + round && c.s.round === round) result(); };
+  if (w && tries && now - w.at < gap) return;
+  const p = c.pics = { round, n, busy: true, list: w?.list ?? null, tries: tries + 1, at: now };
   let r = null;
   try { r = await call({ op: 'poll', code: c.code, seat: c.seat, pics: round }); } catch {}
   p.busy = false;
-  if (r && !r.error) { p.list = Array.isArray(r.pics) ? r.pics : []; again_(); } else if (c.stop) setTimeout(again_, 3100); // (else the next poll)
+  if (Array.isArray(r?.pics) && r.pics.length) { p.list = r.pics; again_(); }
+  if (c.stop && !(p.list?.length >= n)) setTimeout(again_, ([3e3, 30e3, 120e3][tries] ?? 300e3) + 100); // (else the next poll)
 }
 // The server stopped taking duels under us: the own score is all there is.
 function lost(why) {

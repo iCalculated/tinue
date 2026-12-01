@@ -1,6 +1,6 @@
 // Rush duels, the pure part (node tests it: scripts/test-duel.mjs): the server's clock read from request timing, the
 // countdown, how often to ask, who won, and the words. public/duel.js owns the screen; the rooms are server/duel.js's.
-import { clockText, bonusAt, RUSH_MS, WRONG_MS } from './rush-rules.js';
+import { clockText, bonusAt, RUSH_MS } from './rush-rules.js';
 
 export const COUNT_MS = 5000; // server/duel.js COUNT_MS
 export const CODE = /^[\w-]{16}$/;
@@ -62,7 +62,10 @@ export function stripText(o, now, goAt) {
 // A run's timing, as its page reports it beside its marks: { s: when it began, t: one [at, clock, combo] a mark (when that
 // puzzle was finished, the clock left and the combo after it), e: when the run ended, or null }. Times are whole ms from go
 // (engine pauses included: the lanes are in real time). ends: performance.now() at each finish; go: the same clock's.
-export const TIMING_MAX = 30 * 60e3;
+export const TIMING_MAX = 20 * 60e3; // server/duel.js HARD_MS: no run is longer
+const MOVES_MAX = 60; // a puzzle's own moves at the very most
+// The most a clock can show after n puzzles (a bonus is 1 s a move at most).
+export const clockMax = (n) => Math.min(TIMING_MAX, RUSH_MS + 10e3 * (n + 1));
 export function timingOf(results, ends, { go, began, end = null }) {
   const list = results.filter((r) => !r.unfinished && !r.skipped).slice(0, 100), ms = (p) => Math.max(0, Math.round(p - go));
   if (go == null || began == null || ends.length < list.length || list.some((r) => !Number.isFinite(r.clock) || !Number.isInteger(r.combo))) return null;
@@ -81,55 +84,69 @@ export function cleanTiming(x, marks, max = TIMING_MAX) {
     const row = x.t[i];
     if (!Array.isArray(row) || row.length !== 3) return null;
     const ok = marks[i] === '1', [a, clock, c] = row;
-    if (!int(a, at, top) || !int(c, 0, 20000) || (ok ? c <= combo || c > combo + 200 : c !== 0)) return null;
-    if (!int(clock, 0, left + gained(combo, c) + 5)) return null;
+    if (!int(a, at, top) || !int(c, 0, 20000) || (ok ? c <= combo || c > combo + MOVES_MAX : c !== 0)) return null;
+    if (!int(clock, 0, Math.min(left + gained(combo, c) + 5, clockMax(i + 1)))) return null;
     at = a; left = clock; combo = c; t.push([a, clock, c]);
   }
   if (x.e != null && !int(x.e, at, top)) return null;
   return { s: x.s, t, e: x.e ?? null };
 }
+// A run's end where its page gave none (heard at: when the room heard it was over, ms from go): the clock run out, or then.
+export const endOf = (tm, at) => { const last = tm.t.at(-1), from = last ? last[0] : tm.s; return Math.min(TIMING_MAX, Math.max(from, Math.min(at, from + (last ? last[1] : RUSH_MS)))); };
 
 // ---------- the result's lanes ----------
-// A player's lane, from their run in the room's answer (marks, timing): { start, end, over, word, timed, blocks: [{ i, from,
-// to, ok, combo, clock, solved: how many by then }] }, ms from go. null: no timing for a run with puzzles. One without puzzles
-// may have an empty lane.
+// A player's lane, from their run in the room's answer (marks, timing): { start, end, over, timed, blocks: [{ i, from, to,
+// ok, combo, clock }] }, ms from go. null: no timing for a run with puzzles. One without puzzles may have an empty lane.
 export function laneOf(run) {
   if (typeof run?.marks !== 'string') return null;
-  const tm = cleanTiming(run.timing, run.marks), word = leftText(run);
-  if (!tm) return run.marks ? null : { start: 0, end: 0, over: run.over, word, timed: false, blocks: [] };
-  let from = tm.s, solved = 0;
-  const blocks = tm.t.map(([to, clock, combo], i) => { const ok = run.marks[i] === '1', b = { i, from, to, ok, combo, clock, solved: solved += ok ? 1 : 0 }; from = to; return b; });
-  const last = blocks.at(-1), end = tm.e ?? (run.over === 'done' ? from + (last ? last.clock : RUSH_MS) : from);
-  return { start: tm.s, end, over: run.over, word, timed: true, blocks };
+  const tm = cleanTiming(run.timing, run.marks);
+  if (!tm) return run.marks ? null : { start: 0, end: 0, over: run.over, timed: false, blocks: [] };
+  let from = tm.s;
+  const blocks = tm.t.map(([to, clock, combo], i) => { const b = { i, from, to, ok: run.marks[i] === '1', combo, clock }; from = to; return b; });
+  return { start: tm.s, end: tm.e ?? (run.over === 'done' ? endOf(tm, Infinity) : from), over: run.over, timed: true, blocks };
 }
 // Both lanes ([mine, theirs]) and the axis's end; null when either is missing, or there is nothing to show.
 export function lanesOf(a, b) {
   const l = [laneOf(a), laneOf(b)];
   return l.every(Boolean) && l.some((x) => x.blocks.length) ? { lanes: l, end: Math.max(1000, ...l.map((x) => x.end)) } : null;
 }
-// What a lane says at t: { solved, combo, left: the clock (null: none), word: in its place }. Inside a block the clock falls
-// evenly by what that puzzle used of it, so an engine's pause, wherever in it, is never shown as clock lost.
-export function laneAt(lane, t) {
-  const k = lane.blocks.findLastIndex((b) => b.to <= t), b = lane.blocks[k], n = lane.blocks[k + 1];
-  const at = { solved: b?.solved ?? 0, combo: b?.combo ?? 0, left: null, word: '' };
-  if (!lane.timed) return { ...at, word: lane.word };
-  const from = b ? b.to : lane.start, clock = b ? b.clock : RUSH_MS, past = Math.max(0, t - from), fall = (used, span) => Math.max(0, clock - (span > 0 ? used * Math.min(1, past / span) : 0));
-  if (n) { const span = n.to - n.from; return { ...at, left: fall(Math.min(span, Math.max(0, clock + (n.ok ? gained(at.combo, n.combo) : -WRONG_MS) - n.clock)), span) }; }
-  if (lane.over !== 'done' && t >= lane.end) return { ...at, word: lane.word || 'Left' };
-  const tail = lane.end - from; // (run out, give or take the moment between the clock's reading and the finish)
-  return { ...at, left: fall(tail > clock - 500 && lane.over === 'done' ? clock : Math.min(clock, tail), tail) };
-}
 // A combo's shade: 0 to 4, a step at each of the bonuses (5, 12, 20, 30), so it means the same in every duel.
 export const SHADES = [5, 12, 20, 30];
 export const shadeOf = (combo) => SHADES.filter((a) => combo >= a).length;
-// The block under t. minMs: what the least width drawn is worth, so a thin one can be hit where it is seen.
-export function blockAt(lane, t, end, minMs = 0) {
-  let best = null;
-  for (const b of lane.blocks) {
-    const from = Math.min(b.from, end - minMs), to = Math.max(b.to, from + minMs);
-    if (t >= from && (t < to || t >= end && to >= end) && (!best || b.to - b.from < best.to - best.from)) best = b;
+// Where a lane's blocks are drawn, W px wide: [{ x, w }], each from where its puzzle began to where it was finished, in
+// order, none over another. A block too thin to see gets a least width, taken from its neighbours (a mistake more than a
+// solve, the last one most), so a run of quick puzzles is a few px off at most and nothing is hidden.
+export function layout(blocks, end, W) {
+  let need = blocks.map((b, k) => (k === blocks.length - 1 ? 4 : b.ok ? 1.5 : 3));
+  const sum = need.reduce((a, b) => a + b, 0);
+  if (sum > W) need = need.map((m) => m * W / sum);
+  const out = [];
+  let x = 0;
+  blocks.forEach((b, k) => { const l = Math.max(x, b.from / end * W), r = Math.max(l + need[k], b.to / end * W); out.push({ x: l, w: r - l }); x = r; });
+  for (let k = out.length - 1, lim = W; k >= 0; k--) { // (past the end: back in, the last ones first)
+    const o = out[k], r = Math.min(o.x + o.w, lim), l = Math.max(0, Math.min(o.x, r - need[k]));
+    out[k] = { x: l, w: r - l }; lim = l;
   }
+  return out;
+}
+// The block at x px, or the nearest within slack px of it: its place in the list, or -1.
+export function blockAt(boxes, x, slack = 0) {
+  let best = -1, d = slack;
+  boxes.forEach((o, k) => { const away = x < o.x ? o.x - x : x >= o.x + o.w ? x - o.x - o.w : -1; if (away < 0 || away <= d && (best < 0 || away < d)) { best = k; d = away; } });
   return best;
+}
+// Where the panel goes: r the lanes' box { top, bottom } on screen, at the middle px of the block, vw and vh the screen. Under
+// the lanes, or over them where there is more room: { below, pic: the picture's side (0: no space for one), row: picture
+// and words side by side, w, left }, or null: no room at all. has: there is a picture.
+export function panelAt(r, mid, vw, vh, has = true) {
+  const under = vh - r.bottom - 14, over = r.top - 14, below = under >= 258 || under >= over, room = below ? under : over;
+  let row = vw >= 500 || room < 350, pic = Math.min(240, room - 18);
+  if (!row) pic = Math.min(240, room - 122);
+  if (row) pic = Math.min(pic, vw - 16 - 18 - 10 - 148);
+  if (pic < 80 || !has) { pic = 0; row = false; }
+  if (room < 120) return null;
+  const w = Math.min(vw - 16, row ? pic + 18 + 10 + 180 : Math.max(pic, 180) + 18);
+  return { below, pic, row, w, left: Math.max(8, Math.min(vw - 8 - w, mid - w / 2)) };
 }
 // The axis's labels (ms): round steps, eight at most, none so near the end that its text would stick out.
 export function ticksOf(end) {
@@ -138,8 +155,6 @@ export function ticksOf(end) {
   return out;
 }
 export const tickText = (ms) => `${Math.floor(ms / 60e3)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
-// The times the replay stops at under reduced motion: every puzzle finished, by either, and the end.
-export const stopsOf = (L) => [...new Set([...L.lanes.flatMap((l) => l.blocks.map((b) => b.to)), L.end])].sort((a, b) => a - b);
 // A player's row on puzzle i: { k: 'solved' | 'missed' | 'unfinished' (on their board when the run ended) | 'none', ms?, combo?, clock? }.
 export function rowOf(run, lane, i) {
   const m = run?.marks?.[i], b = lane?.blocks[i];
@@ -149,9 +164,11 @@ export function rowOf(run, lane, i) {
 // Who was faster at a puzzle: 1 the first row, -1 the second, 0 neither (a tie as shown, or no times). A miss isn't a time.
 export function faster(a, b) {
   const s = (r) => (r.k === 'solved' && r.ms != null ? Math.round(r.ms / 100) : Infinity), x = s(a), y = s(b);
-  return x === y ? 0 : x < y ? 1 : -1;
+  if (x === y || [a, b].some((r) => r.k === 'solved' && r.ms == null)) return 0; // (a solve without a time says nothing)
+  return x < y ? 1 : -1;
 }
-export const countText = (run) => `${run.errors} mistake${run.errors === 1 ? '' : 's'}${run.combo == null ? '' : `, best combo ${run.combo}`}`;
+// A player's readout over their lane: [number, word] each, the last the other way round.
+export const countsOf = (run) => [[run.score, 'solved'], [run.errors, run.errors === 1 ? 'mistake' : 'mistakes'], ...(run.combo == null ? [] : [['best combo', run.combo]])];
 export const SAYS = {
   full: 'This duel is full.', gone: 'This duel is over or doesn’t exist.', idle: 'This duel expired.', cancelled: 'The duel was cancelled.',
   off: 'Duels aren’t available right now.', busy: 'Too many duels right now. Try again soon.', fail: 'Couldn’t start a duel. Try again.',

@@ -1,156 +1,215 @@
-// A duel's result, under the scores (duel.js result): both runs as lanes on one clock, replayed or dragged through, then a
-// card for every puzzle with both players' results. The cards, their pictures and the larger one are the solo review's
-// (rush.js cardHTML, lookBack); the lanes' numbers are duel-rules.js's. Drawn once, then again only when the result itself
-// changes (polls say the same for minutes), with the playhead, the selection, the open dialog and the focus as they were.
+// A duel's result, under the scores (duel.js result): both runs as lanes on one clock, a panel with the puzzle under the
+// pointer, then a card for every puzzle with both players' results. Every picture, the cards and the larger one are the solo
+// review's (rush.js picHTML, cardHTML, lookBack); the lanes' numbers are duel-rules.js's. Drawn once, then again only when
+// the result itself changes (polls say the same for minutes), with the panel, the open dialog and the focus as they were.
 import * as D from './duel-rules.js';
 
 const $ = (s) => document.querySelector(s);
-const REPLAY_MS = 12e3, MIN_PX = 4; // (MIN_PX: style.css .duel-lane i)
-const pc = (v) => +(v * 100).toFixed(3) + '%';
+const MOUSE_PX = 12, TOUCH_PX = 24; // how far from a block still picks it
+const pc = (v, of) => +(v / of * 100).toFixed(3) + '%';
 
 // K: rush.js duelKit. els are found by id in the page duel.js made: #duel-run (the lanes), #duel-cards, #duel-look.
 export function resultView(K) {
   let L = null, d = null, rec = null, look = null, sig = null; // L: lanesOf; d: { runs, names, ids, puzzles }
-  let cur = 0, sel = -1, raf = 0, hop = 0, bl = [], on = false;
+  let W = 608, boxes = [[], []], els = [[], []], tab = [0, 0]; // the lanes as drawn: px, the blocks, each lane's tab stop
+  let hot = null; // the block shown: { k: lane, i: puzzle, by: 'mouse' | 'key' | 'touch' }
+  let card = -1, open = -1, from = null; // the card pointed at; the puzzle in the dialog; the block it was opened from
+  let shown = null, touch = false, pressed = false, quiet = false, at = null, down = null, showP = 0;
+  const off = new AbortController(), on = (el, k, f, o = {}) => el.addEventListener(k, f, { signal: off.signal, passive: true, ...o });
 
   // ---------- drawn ----------
   // runs: [mine, theirs]; names: ['You', 'Ann']; ids; puzzles: what the cards are drawn from (rush-rules.js recordOf's, or { id }).
   function update(x) {
-    const s = JSON.stringify([x.runs.map((r) => [r.marks, r.over, r.timing, r.never]), x.names, x.puzzles.map((p) => [p.id, p.tps, p.wrong, p.played])]);
+    const s = JSON.stringify([x.runs.map((r) => [r.marks, r.over, r.timing, r.never, r.score, r.errors, r.combo]), x.names, x.puzzles.map((p) => [p.id, p.tps, p.wrong, p.played])]);
     if (s === sig) return;
-    const was = L?.end ?? null, act = document.activeElement, li = act?.closest?.('.rush-card'), focus = li ? [+li.dataset.i, act.tagName] : act?.id || null;
+    const act = document.activeElement, li = act?.closest?.('.rush-card'), bl = act?.closest?.('.duel-lane i'), was = hot;
     sig = s; d = x; L = D.lanesOf(...x.runs);
-    if (L) { if (was == null || cur >= was) cur = L.end; } else stop();
+    quiet = true;
     drawLanes();
     drawCards();
-    if (Array.isArray(focus)) $(`#duel-cards .rush-card[data-i="${focus[0]}"] ${focus[1] === 'A' ? 'a' : '.rush-res'}`)?.focus({ preventScroll: true });
-    else if (focus && act !== document.activeElement) $('#' + focus)?.focus({ preventScroll: true });
-    mark();
+    if (bl) block(bl)?.focus({ preventScroll: true });
+    else if (li) $(`#duel-cards .rush-card[data-i="${li.dataset.i}"] ${act.tagName === 'A' ? 'a' : '.rush-res'}`)?.focus({ preventScroll: true });
+    quiet = false;
+    hot = was && L?.lanes[was.k].blocks[was.i] ? was : null; shown = null;
+    mark(); panel();
   }
+  const block = (i) => els[+i.dataset.k][+i.dataset.i];
   function drawLanes() {
-    const el = $('#duel-run');
-    if (!L) { on = false; el.innerHTML = d.ids.length ? '<p class="muted rush-small flush">No replay for this duel.</p>' : ''; return; }
-    const lane = (l, k) => `<div class="duel-lh"><span class="${k ? 'them' : 'you'} duel-name">${K.esc(d.names[k])}</span><span class="duel-read" id="duel-read-${k}"></span></div>
-      <div class="duel-lane ${k ? 'them' : 'you'}" aria-hidden="true">${l.blocks.map((b) => { const w = (b.to - b.from) / L.end;
-        return `<i data-i="${b.i}" data-to="${b.to}" class="${b.ok ? 's' + D.shadeOf(b.combo) : 'x'}${w < 0.016 ? ' thin' : ''}" style="--l:${pc(b.from / L.end)};--w:${pc(w)}"></i>`; }).join('')}</div>`;
-    el.innerHTML = `<div class="duel-lanes" id="duel-lanes" role="slider" tabindex="0" aria-label="Time in the run" aria-valuemin="0" aria-valuemax="${Math.round(L.end / 1000)}">
-      <div class="duel-head" id="duel-playhead"></div>${L.lanes.map(lane).join('')}
-      <div class="duel-axis" aria-hidden="true">${D.ticksOf(L.end).map((t) => `<span style="left:${pc(t / L.end)}">${D.tickText(t)}</span>`).join('')}</div></div>
-      <div class="duel-ctl"><button type="button" class="primary" id="duel-replay">Replay</button><span class="muted rush-small">Brighter is a longer combo. Red ✗ is a mistake, −10 s.</span></div>`;
-    on = true;
-    bl = [...el.querySelectorAll('.duel-lane i')].map((i) => ({ el: i, to: +i.dataset.to, i: +i.dataset.i, dim: false }));
-    $('#duel-replay').onclick = () => (raf || hop ? stop() : replay());
-    if (raf || hop) $('#duel-replay').textContent = 'Pause';
-    drag($('#duel-lanes'));
-    seek(cur);
+    const el = $('#duel-run'), lane = (k) => `<div class="duel-lh ${k ? 'them' : 'you'}"><span class="duel-name">${K.esc(d.names[k])}</span><span class="duel-read" id="duel-read-${k}">${D.countsOf(d.runs[k]).map(([a, b]) => (typeof a === 'number' ? `<span><b>${a}</b> ${b}</span>` : `<span>${a} <b>${b}</b></span>`)).join(' ')}</span></div>`
+      + (!L ? '' : `<div class="duel-lane ${k ? 'them' : 'you'}" id="duel-lane-${k}" role="toolbar" aria-orientation="horizontal" aria-label="${k ? K.esc(d.names[k]) + '’s run' : 'Your run'}">${L.lanes[k].blocks.map((b) =>
+        `<i role="button" tabindex="-1" data-k="${k}" data-i="${b.i}" class="${b.ok ? 's' + D.shadeOf(b.combo) : 'x'}" aria-label="${K.esc(label(b.i))}"${pic(b.i) ? ' aria-haspopup="dialog"' : ''}></i>`).join('')}</div>`);
+    if (!L) { el.innerHTML = `<div class="duel-lanes">${lane(0)}${lane(1)}</div>${d.ids.length ? '<p class="muted rush-small flush">No times for this duel.</p>' : ''}`; els = [[], []]; return; }
+    el.innerHTML = `<div class="duel-lanes" id="duel-lanes">${lane(0)}${lane(1)}
+      <div class="duel-axis" aria-hidden="true">${D.ticksOf(L.end).map((t) => `<span style="left:${pc(t, L.end)}">${D.tickText(t)}</span>`).join('')}</div><div class="duel-pop hidden" id="duel-pop"></div></div>
+      <p class="duel-key muted">Brighter is a longer combo. Red ✗ is a mistake.</p>`;
+    els = [0, 1].map((k) => [...el.querySelectorAll(`#duel-lane-${k} i`)]);
+    tab = tab.map((i, k) => Math.max(0, Math.min(i, els[k].length - 1)));
+    for (const k of [0, 1]) if (els[k][tab[k]]) els[k][tab[k]].tabIndex = 0;
+    lay();
+    wire($('#duel-lanes'));
   }
-  // A player's row under a picture, and in the dialog (full: with the combo and the clock it left).
+  function lay() {
+    if (!L) return;
+    W = $('#duel-lane-0')?.clientWidth || W;
+    boxes = L.lanes.map((l) => D.layout(l.blocks, L.end, W));
+    els.forEach((list, k) => list.forEach((e, i) => { const o = boxes[k][i]; e.style.left = pc(o.x, W); e.style.width = pc(o.w - Math.min(1, o.w / 4), W); }));
+  }
+  // A player's row under a picture, and in the panel and the dialog (full: with the combo and the clock it left).
   const ROW = { solved: ['good', '✓', 'solved'], missed: ['bad', '✗', 'missed'], unfinished: ['muted', '', 'unfinished'], none: ['muted', '', 'not reached'] };
-  function rows(i, full = false) {
-    const r = d.runs.map((x, k) => D.rowOf(x, L?.lanes[k], i)), f = D.faster(...r);
+  function results(i) {
+    const r = d.runs.map((x, k) => D.rowOf(x, L?.lanes[k], i));
     if (!L) r.forEach((x, k) => { const t = k ? null : d.puzzles[i]; if (t?.ms != null && !t.nomove && (x.k === 'solved' || x.k === 'missed')) x.ms = t.ms; if (!k && x.k === 'none' && t?.unfinished) x.k = 'unfinished'; });
+    return r;
+  }
+  function rows(i, full = false) {
+    const r = results(i), f = D.faster(...r);
     return r.map((x, k) => { const [cls, g, word] = ROW[x.k], best = f === (k ? -1 : 1);
       return `<span class="duel-pr ${k ? 'them' : 'you'}"><span class="duel-dot" aria-hidden="true"></span><span class="duel-pn">${K.esc(d.names[k])}</span>`
-        + (g ? `<span class="${cls}"><span aria-hidden="true">${g}</span><span class="sr-only"> ${word} </span></span>` : `<span class="muted">${word}</span>`)
-        + (x.ms != null ? `<span class="${best ? 'fast' : 'muted'}">${K.sec(x.ms)}${best ? '<span class="sr-only"> faster</span>' : ''}</span>` : '<span></span>')
+        + (g ? `<span class="${cls}"><span aria-hidden="true">${g}</span><span class="sr-only"> ${word} </span></span>` : `<span class="muted duel-none">${word}</span>`)
+        + (x.ms != null ? `<span class="${best ? 'fast' : 'muted'}">${K.sec(x.ms)}${best ? '<span class="sr-only"> faster</span>' : ''}</span>` : '')
         + (x.combo != null ? `<span class="duel-px${full ? '' : ' sr-only'}">combo ${x.combo}, ${K.R.clockText(x.clock)} left</span>` : '') + '</span><span class="sr-only">. </span>'; }).join('');
   }
+  const rated = (i) => (d.puzzles[i]?.rating != null ? Math.round(d.puzzles[i].rating) : null), pic = (i) => d.puzzles[i]?.tps != null;
+  // (a block's words: what the panel shows)
+  const label = (i) => `Puzzle ${i + 1}${rated(i) == null ? '' : `, rated ${rated(i)}`}. ` + results(i).map((x, k) => `${d.names[k]} ${ROW[x.k][2]}${x.ms != null ? ` ${K.sec(x.ms)}` : ''}${x.combo != null ? `, combo ${x.combo}, ${K.R.clockText(x.clock)} left` : ''}`).join('. ');
+  const head = (i) => `<span class="duel-no" aria-hidden="true"><span>${i + 1}</span>${rated(i) == null ? '' : `<span>${rated(i)}</span>`}</span>`;
   const O = { look: 'duel-look', cards: 'duel-cards', tab: true,
     cls: (i) => ({ 1: 'good', 0: 'bad' })[d.runs[0].marks?.[i]] ?? 'muted',
-    res: (i) => `<span class="duel-no" aria-hidden="true"><span>${i + 1}</span>${d.puzzles[i].rating != null ? `<span>${Math.round(d.puzzles[i].rating)}</span>` : ''}</span>${rows(i)}`,
+    res: (i) => head(i) + rows(i),
     extra: (i) => `<div class="duel-prs">${rows(i, true)}</div>`,
-    shown: (i) => { stop(); pick(i); const b = L && (L.lanes[0].blocks[i] || L.lanes[1].blocks[i]); if (b) seek(b.to); } };
+    shown: (i) => { open = i; hide(); mark(); },
+    back: (i) => { const k = from; open = -1; from = null; mark(); if (k == null) return null; quiet = true; setTimeout(() => { quiet = false; }); return els[k][i] ?? els[1 - k][i]; } };
   function drawCards() {
     $('#duel-cards-h').classList.toggle('hidden', !d.ids.length);
     if (rec) rec.puzzles = d.puzzles; else rec = { puzzles: d.puzzles };
-    $('#duel-cards').innerHTML = rec.puzzles.map((_, i) => K.card(rec, i, O)).join('');
-    if (look) look.refresh(); else look = K.lookBack(rec, O);
+    const ol = $('#duel-cards');
+    ol.innerHTML = rec.puzzles.map((_, i) => K.card(rec, i, O)).join('');
+    if (look) look.refresh(); else {
+      look = K.lookBack(rec, O);
+      // a card pointed at, or with the focus: its blocks, in both lanes
+      const of = (e) => { const li = e.target.closest?.('.rush-card'); return li ? +li.dataset.i : -1; }, set = (i) => { if (i !== card) { card = i; mark(); } };
+      on(ol, 'pointerover', (e) => { if (e.pointerType !== 'touch') set(of(e)); });
+      on(ol, 'pointerleave', () => set(-1));
+      on(ol, 'focusin', (e) => { if (!quiet && e.target.matches(':focus-visible')) set(of(e)); });
+      on(ol, 'focusout', () => set(-1));
+    }
     K.paintTheme();
   }
 
-  // ---------- the playhead and the selection ----------
-  function seek(t) {
-    if (!on) return;
-    cur = Math.max(0, Math.min(L.end, t));
-    $('#duel-playhead').style.left = `min(${pc(cur / L.end)}, 100% - 1px)`;
-    for (const b of bl) { const dim = b.to > cur + 1; if (dim !== b.dim) { b.dim = dim; b.el.classList.toggle('fut', dim); } }
-    const said = L.lanes.map((l, k) => {
-      const a = D.laneAt(l, cur), left = a.left != null ? K.R.clockText(a.left) : a.word;
-      const h = `<b>${a.solved}</b> solved <span>combo <b>${a.combo}</b></span> <b>${K.esc(left)}</b>`, el = $('#duel-read-' + k);
-      if (el.innerHTML !== h) el.innerHTML = h;
-      return `${d.names[k]} ${a.solved} solved, combo ${a.combo}${left ? `, ${left}${a.left != null ? ' left' : ''}` : ''}`;
-    });
-    const s = $('#duel-lanes');
-    s.setAttribute('aria-valuenow', Math.round(cur / 1000));
-    if (!raf && !hop) s.setAttribute('aria-valuetext', `${D.tickText(cur)}. ${said.join('. ')}`); // (not read out all through a replay)
-  }
-  function pick(i) { sel = i; mark(); }
+  // ---------- what is pointed at ----------
+  // Outlined in both lanes and on its card; the other blocks recede.
   function mark() {
-    for (const b of bl) b.el.classList.toggle('on', b.i === sel);
-    for (const li of $('#duel-cards')?.querySelectorAll('.rush-card') ?? []) { const me = +li.dataset.i === sel; li.classList.toggle('sel', me); if (me) li.querySelector('.rush-res').setAttribute('aria-current', 'true'); else li.querySelector('.rush-res').removeAttribute('aria-current'); }
+    const i = open >= 0 ? open : hot ? hot.i : card;
+    $('#duel-lanes')?.classList.toggle('hot', i >= 0 && !!(els[0][i] || els[1][i]));
+    for (const list of els) list.forEach((e, n) => e.classList.toggle('on', n === i));
+    for (const li of $('#duel-cards')?.querySelectorAll('.rush-card') ?? []) li.classList.toggle('sel', +li.dataset.i === i);
   }
-
-  // ---------- replay ----------
-  function stop() {
-    cancelAnimationFrame(raf); clearTimeout(hop); raf = hop = 0;
-    const b = $('#duel-replay');
-    if (b) b.textContent = 'Replay';
-    if (on && b) seek(cur);
+  function point(k, i, by) {
+    if (hot && hot.k === k && hot.i === i && hot.by === by) return;
+    const same = hot?.i === i;
+    hot = { k, i, by };
+    showP = performance.now();
+    if (!same) mark();
+    panel();
   }
-  function replay() {
-    if (cur >= L.end - 1) cur = 0;
-    const b = $('#duel-replay');
-    b.textContent = 'Pause';
-    if (K.reducedMotion()) { // a puzzle at a time, nothing slides
-      const all = D.stopsOf(L), each = Math.max(150, Math.min(1000, REPLAY_MS / all.length));
-      const step = () => { if (!$('#duel-replay')) { hop = 0; return; } const t = all.find((x) => x > cur + 1); if (t == null) return stop(); seek(t); if (cur >= L.end) return stop(); hop = setTimeout(step, each); };
-      hop = setTimeout(step, each); seek(cur);
-      return;
+  function hide() { if (!hot) return; hot = null; mark(); panel(); }
+  // The panel: under the lanes (or over them, where there is more room), at the block. By touch it is pinned, with a button.
+  function panel() {
+    const el = $('#duel-pop');
+    if (!el) return;
+    if (!hot || !L) { el.classList.add('hidden'); shown = null; return; }
+    const pin = hot.by === 'touch', key = hot.i + (pin ? 'p' : '');
+    if (shown !== key) {
+      shown = key;
+      el.innerHTML = `${pic(hot.i) ? `<div class="duel-pop-pic">${K.pic(d.puzzles[hot.i])}</div>` : ''}<div class="duel-pop-txt">${head(hot.i)}${rows(hot.i, true)}${!pin ? '' : pic(hot.i) ? '<button type="button" id="duel-pop-b" aria-haspopup="dialog">Larger picture</button>' : ''}</div>`;
+      if (pin && pic(hot.i)) $('#duel-pop-b').onclick = () => enlarge(hot.k, hot.i);
     }
-    let last = performance.now();
-    const f = (now) => {
-      if (!$('#duel-replay')) { raf = 0; return; }
-      const dt = Math.min(100, Math.max(0, now - last)); last = now; // (a page that was hidden goes on where it was)
-      seek(cur + dt * L.end / REPLAY_MS);
-      if (cur < L.end) raf = requestAnimationFrame(f); else stop();
-    };
-    raf = requestAnimationFrame(f); seek(cur);
+    el.classList.toggle('pin', pin);
+    if (pin) { el.setAttribute('role', 'group'); el.setAttribute('aria-label', 'Puzzle ' + (hot.i + 1)); el.removeAttribute('aria-hidden'); } else { el.setAttribute('aria-hidden', 'true'); el.removeAttribute('role'); el.removeAttribute('aria-label'); }
+    place(el, pin);
   }
+  function place(el, pin) {
+    const b = els[hot.k][hot.i]?.getBoundingClientRect?.(), a = $('#duel-lanes').getBoundingClientRect?.(), z = $('#duel-lane-1').getBoundingClientRect?.();
+    if (!b || !a || !z) return el.classList.remove('hidden');
+    const vw = document.documentElement.clientWidth, vh = window.innerHeight, mid = b.left + b.width / 2;
+    const p = pin ? D.panelAt({ top: 0, bottom: 0 }, mid, vw, 9999, pic(hot.i)) : D.panelAt({ top: a.top, bottom: z.bottom }, mid, vw, vh, pic(hot.i));
+    el.classList.toggle('hidden', !p);
+    if (!p) return;
+    el.classList.toggle('row', p.row); el.classList.toggle('nopic', !p.pic);
+    el.style.setProperty('--pic', p.pic + 'px');
+    el.style.width = p.w + 'px';
+    el.style.left = Math.round(p.left - (pin ? a.left : 0)) + 'px';
+    el.style.top = pin ? '' : Math.round(p.below ? z.bottom + 6 : a.top - 6 - el.offsetHeight) + 'px';
+  }
+  // The larger picture, from a block: the focus comes back to it.
+  function enlarge(k, i) {
+    if (!pic(i)) return;
+    from = k; tabStop(k, i);
+    $(`#duel-cards .rush-card[data-i="${i}"] .rush-res`)?.click();
+  }
+  function tabStop(k, i) { const was = els[k][tab[k]]; if (was) was.tabIndex = -1; tab[k] = i; if (els[k][i]) els[k][i].tabIndex = 0; }
 
   // ---------- pointer and keys ----------
-  // A mouse or a pen moves the playhead at once; a finger once it goes sideways, or lifts where it went down, so a
-  // scroll that starts on the lanes is only a scroll (touch-action: pan-y). A press that doesn't move picks the block under it.
-  function drag(el) {
-    let at = null; // { x, y, id, live }
-    const time = (e) => { const r = el.getBoundingClientRect(); return (e.clientX - r.left) / r.width * L.end; };
-    el.onpointerdown = (e) => {
-      if (e.button || at) return;
-      const live = e.pointerType !== 'touch';
-      at = { x: e.clientX, y: e.clientY, id: e.pointerId, live, moved: false };
-      try { el.setPointerCapture(e.pointerId); } catch {}
-      if (live) { stop(); seek(time(e)); }
+  function wire(el) {
+    const hit = (e, slack) => {
+      const l = e.target.closest?.('.duel-lane');
+      if (!l) return null;
+      const on_ = e.target.closest('i');
+      if (on_) return { k: +on_.dataset.k, i: +on_.dataset.i }; // (else the nearest)
+      const k = +l.id.slice(-1), r = l.getBoundingClientRect(), i = D.blockAt(boxes[k], (e.clientX - r.left) * W / r.width, slack);
+      return i < 0 ? null : { k, i };
     };
-    el.onpointermove = (e) => {
-      if (at?.id !== e.pointerId) return;
-      if (Math.abs(e.clientX - at.x) > 5) at.moved = at.live = true;
-      if (at.live && at.moved) { if (raf || hop) stop(); seek(time(e)); }
-    };
-    el.onpointerup = (e) => {
-      if (at?.id !== e.pointerId) return;
-      const p = at; at = null;
-      if (p.moved || Math.abs(e.clientY - p.y) > 10) return;
-      stop(); seek(time(e));
-      const w = el.getBoundingClientRect().width, k = [...el.querySelectorAll('.duel-lane')].findIndex((n) => { const r = n.getBoundingClientRect(); return p.y >= r.top && p.y <= r.bottom; });
-      const b = k >= 0 && D.blockAt(L.lanes[k], Math.max(0, Math.min(L.end, time(e))), L.end, L.end * MIN_PX / w);
-      if (b) pick(b.i);
-    };
-    el.onpointercancel = () => { at = null; };
-    el.onkeydown = (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const by = { ArrowLeft: -2e3, ArrowDown: -2e3, ArrowRight: 2e3, ArrowUp: 2e3, PageDown: -10e3, PageUp: 10e3 }[e.key], to = by != null ? cur + by : { Home: 0, End: L.end }[e.key];
-      if (to == null) return;
-      e.preventDefault(); stop(); seek(to);
-    };
+    const pinned = () => hot?.by === 'touch';
+    el.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') return;
+      const p = e.clientX + ',' + e.clientY;
+      if (p === at) return; // (the page moved under a still pointer)
+      at = p;
+      if (e.target.closest?.('.duel-pop')) return;
+      const h = hit(e, MOUSE_PX);
+      if (h) point(h.k, h.i, 'mouse'); else if (hot?.by === 'mouse') hide();
+    });
+    el.addEventListener('pointerleave', (e) => { at = null; if (e.pointerType !== 'touch' && hot?.by === 'mouse') hide(); });
+    el.addEventListener('pointerdown', (e) => { touch = e.pointerType === 'touch'; pressed = true; });
+    el.addEventListener('click', (e) => {
+      if (e.target.closest?.('.duel-pop')) return;
+      const h = hit(e, touch ? TOUCH_PX : MOUSE_PX);
+      if (!h) { if (pinned()) hide(); return; }
+      if (!touch) return enlarge(h.k, h.i);
+      if (pinned() && hot.k === h.k && hot.i === h.i) return hide();
+      tabStop(h.k, h.i);
+      point(h.k, h.i, 'touch');
+      $('#duel-pop')?.scrollIntoView?.({ block: 'nearest' });
+    });
+    el.addEventListener('focusin', (e) => {
+      const b = e.target.closest?.('.duel-lane i');
+      if (!b) return;
+      const k = +b.dataset.k, i = +b.dataset.i;
+      if (pressed) return; // (a press says the rest itself)
+      tabStop(k, i);
+      if (!quiet && open < 0) { el.querySelectorAll('.duel-lane')[k]?.scrollIntoView?.({ block: 'nearest' }); point(k, i, 'key'); }
+    });
+    el.addEventListener('focusout', () => { if (hot?.by === 'key') hide(); });
+    el.addEventListener('keydown', (e) => {
+      const b = e.target.closest?.('.duel-lane i');
+      if (!b || e.metaKey || e.ctrlKey || e.altKey) return;
+      const k = +b.dataset.k, i = +b.dataset.i, n = els[k].length;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!e.repeat) enlarge(k, i); return; }
+      const to = { ArrowLeft: [k, Math.max(0, i - 1)], ArrowRight: [k, Math.min(n - 1, i + 1)], Home: [k, 0], End: [k, n - 1], ArrowUp: [0, i], ArrowDown: [1, i] }[e.key];
+      if (!to) return;
+      e.preventDefault();
+      els[to[0]][to[1]]?.focus({ preventScroll: true }); // (up or down to a puzzle they never reached: it stays)
+      if (hot?.by !== 'key' && to[0] === k && to[1] === i) point(k, i, 'key');
+    });
   }
-  return { update, stop };
+  // Everywhere else: gone on Escape, a scroll, the window's blur, and a press outside a pinned one (a scroll isn't one).
+  on(document, 'keydown', (e) => { pressed = false; if (e.key === 'Escape' && hot) hide(); }, { capture: true });
+  on(window, 'scroll', () => { if (!hot || hot.by === 'touch') return; if (hot.by === 'key' && performance.now() - showP < 300) return panel(); hide(); }, { capture: true });
+  on(window, 'blur', () => { if (hot && hot.by !== 'touch') hide(); });
+  on(window, 'resize', () => { lay(); if (hot?.by === 'mouse') hide(); else panel(); });
+  const outside = (e) => !e.target.closest?.('.duel-lane, .duel-pop, dialog');
+  on(document, 'pointerdown', (e) => { down = outside(e) ? { x: e.clientX, y: e.clientY } : null; });
+  on(document, 'pointerup', (e) => { if (down && hot?.by === 'touch' && Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y) < 12) hide(); down = null; });
+  on(document, 'pointercancel', () => { down = null; });
+  return { update, stop() { off.abort(); hot = null; } };
 }

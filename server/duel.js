@@ -23,14 +23,14 @@ import crypto from 'node:crypto';
 import { GID_RE } from './common.js';
 import { planRun, cleanRun } from './rush.js';
 import { RUSH_MS } from '../public/rush-rules.js';
-import { cleanTiming } from '../public/duel-rules.js';
+import { cleanTiming, clockMax, endOf } from '../public/duel-rules.js';
 
 export const SET_LEN = 100, SET_CHARS = 400e3;
 export const COUNT_MS = 5000; // the countdown both see
 export const LEFT_MS = 20e3; // without a poll: left
 const LOST_MS = 6e3, LOST_HIDDEN_MS = 15e3, FREE_MS = 120e3, LOAD_MS = 15e3, LATE_MS = 60e3, HARD_MS = 20 * 60e3;
 const IDLE_MS = 30 * 60e3, SIT_MS = 60 * 60e3, FRESH_MS = 12e3, REPLACE_MS = 10 * 60e3, FLUSH_MS = 5000;
-const PICS_MAX = 8; // how often a seat gets a round's puzzles again (a page that was reloaded)
+const PICS_MAX = 8, PICS_MS = 600e3; // how often a seat gets a round's puzzles again (a page that was reloaded), in how long
 const DAY = 864e5, MAX_ROOMS = 500, MAX_OPEN = 3, MIN_MARK_MS = 200;
 // What one client can make this store: rounds a room, rooms open and rounds started per address, and sets in all (a set is
 // ~80 KB, SET_CHARS at most).
@@ -216,6 +216,8 @@ CREATE TABLE IF NOT EXISTS duel_results (
       if (changed) { ended(room, t); save(room); }
     }
   }
+  // A finished run's timing has an end: the page's own, or what the room can tell.
+  function sealed(room, r) { if (r.timing && r.timing.e == null) r.timing.e = endOf(r.timing, Math.max(0, r.endedAt - room.goAt)); }
   function over(r, how, t, auto) { if (r.over !== how) r.endedAt = t; r.over = how; r.auto = auto; r.paused = false; }
   // Both runs over: the round is done, and each has its row (from progress where no result came yet).
   function ended(room, t) {
@@ -266,8 +268,11 @@ CREATE TABLE IF NOT EXISTS duel_results (
     out.seats = room.seats.map((s) => s && { name: nameOf(s.player), here: here(s, t), board: s.board, ready: s.ready, ...(s.run ? { run: runView(s.run, both, t) } : {}) });
     if (both && room.ids) out.ids = room.ids.slice(0, Math.max(...room.seats.map((s) => s.run.marks.length)));
     // (the round's puzzles as both had them, for the result's pictures after a reload: only with the ids, and only so far)
-    if (out.ids && pics === room.round && (mine.pics?.r !== room.round || mine.pics.n < PICS_MAX)) {
-      mine.pics = { r: room.round, n: (mine.pics?.r === room.round ? mine.pics.n : 0) + 1 };
+    if (out.ids && pics === room.round) {
+      if (!(mine.pics?.r === room.round && t - mine.pics.at < PICS_MS)) mine.pics = { r: room.round, n: 0, at: t };
+      mine.pics.n++;
+    }
+    if (out.ids && pics === room.round && mine.pics.n <= PICS_MAX) {
       out.pics = setOf(room, room.round)?.slice(0, out.ids.length) ?? [];
     }
     if (room.phase === 'load' && mine.page === page && mine.have !== room.round) out.set = (room.set ||= setOf(room, room.round));
@@ -290,11 +295,11 @@ CREATE TABLE IF NOT EXISTS duel_results (
       if (r.marks === m) r.timing = cleanTiming(p.timing, m, t - room.goAt + 5000) ?? (r.timing?.t.length === m.length ? r.timing : null);
     }
     r.combo = Math.max(r.combo, clamp(Math.round(num(p.combo)), 0, 20000));
-    r.left = Math.round(clamp(num(p.left), 0, Math.min(HARD_MS, RUSH_MS + 10e3 * (r.marks.length + 1)))); // (a bonus is 1 s a move at most)
+    r.left = Math.round(clamp(num(p.left), 0, clockMax(r.marks.length)));
     r.leftAt = t; r.paused = p.paused === true;
     if (r.over) { r.over = null; r.auto = false; r.endedAt = null; if (room.phase === 'done') { unready(room); phase(room, 'run', t); } } // (it was only quiet)
     if (p.gone === true) over(r, 'left', t, false); // (a dead board: said with every poll, as its leave may be lost)
-    else if (p.end === true) over(r, 'done', t, false);
+    else if (p.end === true) { over(r, 'done', t, false); sealed(room, r); }
     room.dirty = true;
     if (r.over) { ended(room, t); save(room); }
   }
@@ -458,7 +463,7 @@ CREATE TABLE IF NOT EXISTS duel_results (
     }
     // Shown too, in place of "left", unless the player said they were leaving or the round was over long ago.
     const shown = !r.over || r.over === 'done' || (r.auto && (room.phase === 'run' || t - (room.doneAt ?? t) < REPLACE_MS));
-    if (shown) { if (r.began == null) r.began = t; if (x.marks.length <= can) { r.timing = cleanTiming(b.timing, x.marks, t - room.goAt + 5000) ?? (r.marks === x.marks ? r.timing : null); r.marks = x.marks; r.combo = x.combo; } r.final = true; over(r, 'done', t, false); r.left = 0; }
+    if (shown) { if (r.began == null) r.began = t; if (x.marks.length <= can) { const end = r.over === 'done' ? r.endedAt : t; r.timing = cleanTiming(b.timing, x.marks, end - room.goAt + 5000) ?? (r.marks === x.marks ? r.timing : null); r.marks = x.marks; r.combo = x.combo; } r.final = true; over(r, 'done', t, false); sealed(room, r); r.left = 0; }
     else r.stored = true; // (kept as posted: not written over when the round ends)
     row(room, i, shown ? x : { ...x, done: false }, t);
     ended(room, t); save(room);
