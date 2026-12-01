@@ -40,10 +40,10 @@ export function resultView(K) {
     const el = $('#duel-run'), lane = (k) => `<div class="duel-lh ${k ? 'them' : 'you'}"><span class="duel-name">${K.esc(d.names[k])}</span><span class="duel-read" id="duel-read-${k}">${D.countsOf(d.runs[k]).map(([a, b]) => (typeof a === 'number' ? `<span><b>${a}</b> ${b}</span>` : `<span>${a} <b>${b}</b></span>`)).join(' ')}</span></div>`
       + (!L ? '' : `<div class="duel-lane ${k ? 'them' : 'you'}" id="duel-lane-${k}" role="toolbar" aria-orientation="horizontal" aria-label="${k ? K.esc(d.names[k]) + '’s run' : 'Your run'}">${L.lanes[k].blocks.map((b) =>
         `<i role="button" tabindex="-1" data-k="${k}" data-i="${b.i}" class="${b.ok ? 's' + D.shadeOf(b.combo) : 'x'}" aria-label="${K.esc(label(b.i))}"${pic(b.i) ? ' aria-haspopup="dialog"' : ''}></i>`).join('')}</div>`);
-    if (!L) { el.innerHTML = `<div class="duel-lanes">${lane(0)}${lane(1)}</div>${d.ids.length ? '<p class="muted rush-small flush">No times for this duel.</p>' : ''}`; els = [[], []]; return; }
+    if (!L) { el.innerHTML = `<div class="duel-lanes">${lane(0)}${lane(1)}</div>${d.ids.length ? '<p class="muted rush-small flush">No times</p>' : ''}`; els = [[], []]; return; }
     el.innerHTML = `<div class="duel-lanes" id="duel-lanes">${lane(0)}${lane(1)}
       <div class="duel-axis" aria-hidden="true">${D.ticksOf(L.end).map((t) => `<span style="left:${pc(t, L.end)}">${D.tickText(t)}</span>`).join('')}</div><div class="duel-pop hidden" id="duel-pop"></div></div>
-      <p class="duel-key muted">Brighter is a longer combo. Red ✗ is a mistake.</p>`;
+      <p class="duel-key muted">Brighter: longer combo</p>`;
     els = [0, 1].map((k) => [...el.querySelectorAll(`#duel-lane-${k} i`)]);
     tab = tab.map((i, k) => Math.max(0, Math.min(i, els[k].length - 1)));
     for (const k of [0, 1]) if (els[k][tab[k]]) els[k][tab[k]].tabIndex = 0;

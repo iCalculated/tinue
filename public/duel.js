@@ -214,7 +214,7 @@ function strip() {
   if (!el || !C.s) return;
   const o = D.stripText(you(), serverNow(), C.s.goAt ?? Infinity);
   const dead = C.fails > 0 && performance.now() - C.lastOk > 5000;
-  const html = dead ? '<span class="duel-bar-msg">No connection. Your run continues.</span>'
+  const html = dead ? '<span class="duel-bar-msg">No connection</span>'
     : `<span class="duel-bar-name">${K.esc(o.name)}</span><span><b>${o.score}</b> ✓</span><span><b>${o.errors}</b> ✗</span><span class="duel-bar-time">${K.esc(o.time)}</span>`;
   if (el.innerHTML !== html) el.innerHTML = html;
 }
@@ -270,7 +270,7 @@ function result() {
     C.view = resultView(K);
   }
   text('#duel-h', D.headText(o.win));
-  set('#duel-notes', `${o.by === 'errors' ? '<p class="muted flush">Decided on mistakes.</p>' : ''}${s.prov ? `<p class="muted flush">${lostWho(a, b)} lost connection. The score may still change.</p>` : ''}${C.down ? `<p class="rush-err">${K.esc(K.SAYS.stopped)}</p>` : ''}`);
+  set('#duel-notes', `${o.by === 'errors' ? '<p class="muted flush">Decided on mistakes.</p>' : ''}${s.prov ? `<p class="muted flush">${lostWho(a, b)} lost connection. Score may change.</p>` : ''}${C.down ? `<p class="rush-err">${K.esc(K.SAYS.stopped)}</p>` : ''}`);
   set('#duel-vs', [[a, 'you', 'You'], [b, 'them', nameOf(b)]].map(([x, cls, name]) => `<div class="${cls}"><span class="duel-name">${K.esc(name)}</span><b>${x.run.score}<span class="sr-only"> solved</span></b>${D.leftText(x.run) ? `<small>${D.leftText(x.run)}</small>` : ''}</div>`).join(''));
   try { C.view.update({ runs: [a.run, b.run], names: ['You', nameOf(b)], ids: s.ids ?? [], puzzles: s.ids ? puzzlesOf(s.ids, a.run) : [] }); } catch (e) { console.warn(e); } // (the scores and Rematch stand without it)
   const gone = s.phase === 'closed' || b.here === 'gone' || b.here === 'away', rb = $('#duel-rematch');
@@ -345,11 +345,10 @@ function lobby() {
   const s = C.s, waiting = !s.seats.every(Boolean), key = waiting ? 'wait' : 'lobby';
   if (C.key !== key) {
     screen(key, `<h1 tabindex="-1">Duel</h1><p id="duel-note" role="status"></p>` + (waiting ? `
-      <p class="flush">Send this link to a friend.</p>
       <div class="duel-link"><input id="duel-url" readonly aria-label="Link" value="${K.esc(link())}"><button type="button" class="primary" id="duel-copy">Copy link</button>${canShare() ? '<button type="button" id="duel-share">Share</button>' : ''}</div>
-      <p class="muted">Waiting for someone to join…</p>` : `
+      <p class="muted">Waiting…</p>` : `
       <ul class="duel-rows" id="duel-rows"></ul><p class="rush-err board" id="duel-board"></p>`) + `
-      <p class="muted rush-small">6×6, 3:00 each, same puzzles. Most solved wins, then fewer mistakes. Not rated, not in your bests. Friendly: cheating isn’t checked.</p>
+      <p class="muted rush-small">Most solved wins, then fewer mistakes. Not rated.</p>
       <div class="rush-row">${waiting ? '' : '<button type="button" class="primary rush-go" id="duel-ready">Ready</button>'}<button type="button" id="duel-leave">${s.host ? 'Cancel' : 'Leave'}</button></div>`);
     $('#duel-leave').onclick = () => { send('leave', {}, true); C = null; clearTimeout(timer); K.home(); };
     if (waiting) {

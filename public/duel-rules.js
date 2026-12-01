@@ -175,10 +175,10 @@ export function faster(a, b) {
 // A player's readout over their lane: [number, word] each, the last the other way round.
 export const countsOf = (run) => [[run.score, 'solved'], [run.errors, run.errors === 1 ? 'mistake' : 'mistakes'], ...(run.combo == null ? [] : [['best combo', run.combo]])];
 export const SAYS = {
-  full: 'This duel is full.', gone: 'This duel is over or doesn’t exist.', idle: 'This duel expired.', cancelled: 'The duel was cancelled.',
-  off: 'Duels aren’t available right now.', busy: 'Too many duels right now. Try again soon.', fail: 'Couldn’t start a duel. Try again.',
-  elsewhere: 'You’re playing this duel in another tab.',
-  rounds: 'That’s all the rounds in this duel. Start a new one.',
+  full: 'Duel full.', gone: 'Duel not found.', idle: 'Duel expired.', cancelled: 'Duel cancelled.',
+  off: 'Duels unavailable.', busy: 'Too busy. Try again soon.', fail: 'Couldn’t start a duel. Try again.',
+  elsewhere: 'Open in another tab.',
+  rounds: 'No more rounds. Start a new duel.',
 };
 // What the last change in the lobby was, as a line there.
-export const noteText = (n) => (!n ? '' : n.k === 'left' ? `${n.name ?? 'Guest'} left.` : n.k === 'lost' ? `${n.name ?? 'Guest'} lost connection. Press Ready to try again.` : n.k === 'empty' ? 'No puzzles to play right now.' : n.k === 'busy' ? 'Too many duels right now. Try again soon.' : '');
+export const noteText = (n) => (!n ? '' : n.k === 'left' ? `${n.name ?? 'Guest'} left.` : n.k === 'lost' ? `${n.name ?? 'Guest'} lost connection.` : n.k === 'empty' ? 'No puzzles to play right now.' : n.k === 'busy' ? 'Too busy. Try again soon.' : '');

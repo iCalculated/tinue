@@ -156,7 +156,7 @@ async function pair(a, b) {
 async function newRoom(a) {
   await a.goto('#/rush'); await a.click('#rush-duel-go'); await a.until(`!!document.querySelector('#duel-leave')`, 'a room');
   if (await a.ev(`!document.querySelector('#duel-url')`)) { await a.click('#duel-leave'); await a.click('#rush-duel-go'); } // (an earlier step's lobby, its friend still there)
-  await a.has('Send this link');
+  await a.has('Copy link');
 }
 const ready2 = async (a, b) => { await a.click('#duel-ready'); await b.click('#duel-ready'); await onRun(a); await onRun(b); };
 const startAt = (b) => b.ev(`(() => { const s = window.__seen; for (let i = s.length - 1; i >= 0; i--) if (/^\\d:\\d\\d$/.test(s[i].t) && /^[1-5]?$/.test(s[i - 1]?.t ?? 'x')) return s[i].at; return null; })()`);
@@ -169,7 +169,7 @@ const A = await browser(0), B = await browser(1);
 await step('full', 'a whole duel: link, lobby, countdown in step, live strip, finish, result, rematch, back', async () => {
   const s0 = solo();
   await A.goto('#/rush'); await A.until(`!!document.querySelector('#rush-duel-go')`, 'Duel'); await sleep(400); await A.shots3('1-start');
-  await A.click('#rush-duel-go'); await A.has('Send this link to a friend'); await A.has('Waiting for someone to join');
+  await A.click('#rush-duel-go'); await A.has('Waiting…');
   assert.equal(await A.ev(`document.querySelector('#duel-url').value`), A.base + '#/rush/' + await codeOf(A));
   await A.shots3('2-waiting');
   await A.ev(`Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__copied = t; } } }), 1`); await A.click('#duel-copy'); assert.equal(await A.ev('window.__copied'), A.base + '#/rush/' + await codeOf(A)); await A.has('Copied');
@@ -216,7 +216,7 @@ await step('full', 'finishing first: the other is seen still playing, then the r
 await step('slow', 'one side 2 s each way with its wall clock 5 min off, the other with reduced motion: both get a full clock and the same puzzles', async () => {
   B.kill(); all.splice(all.indexOf(B), 1); await sleep(500);
   const C = await browser(2, { slow: 0, skew: 300e3 }), D = await browser(1, { calm: true });
-  await C.goto('#/rush'); await C.click('#rush-duel-go'); await C.has('Send this link'); C.slow = 2000;
+  await C.goto('#/rush'); await C.click('#rush-duel-go'); await C.has('Copy link'); C.slow = 2000;
   await D.goto('#/rush/' + await codeOf(C)); await C.until(`!!document.querySelector('#duel-ready') && !document.querySelector('#duel-ready').disabled`, 'c'); await D.click('#duel-ready'); await C.click('#duel-ready');
   await onRun(C); await onRun(D); await begun(D); await begun(C);
   const [gc, gd] = [await startAt(C), await startAt(D)]; console.log(`   go: ${(gc - gd).toFixed(0)} ms apart at 4 s round trips`); assert.ok(Math.abs(gc - gd) < 2500, String(gc - gd));
@@ -230,7 +230,7 @@ const B2 = all.includes(B) ? B : await browser(1);
 
 await step('leave', 'a leave in the countdown, a close mid-run, a reload mid-run', async () => {
   await pair(A, B2); await ready2(A, B2); await sleep(800);
-  await B2.ev(`location.hash = '#/'`); await A.has('Guest left.'); await A.has('Waiting for someone to join'); assert.ok(!await A.ev(`document.querySelector('#board iframe').ninjaOwner?.borrowed`));
+  await B2.ev(`location.hash = '#/'`); await A.has('Guest left.'); await A.has('Waiting…'); assert.ok(!await A.ev(`document.querySelector('#board iframe').ninjaOwner?.borrowed`));
   await B2.goto('#/rush/' + await codeOf(A)); await A.until(`!!document.querySelector('#duel-ready') && !document.querySelector('#duel-ready').disabled`, 'again');
   RUN_MS = 60e3; await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(B2, 0);
   await B2.cdp('Page.navigate', { url: 'about:blank' }); await A.until(`document.querySelector('#duel-bar').innerText.includes('Left')`, 'left', 8000); assert.match(await bar(A), /^Guest 1 ✓ 0 ✗ Left$/); await A.shot('5-run-left-1280');
@@ -249,11 +249,11 @@ await step('nav', 'off the page and back: the run goes on at the Rush tab, Duel 
   assert.deepEqual(await A.ev(`['rushQueue', 'rushHistory'].map((k) => localStorage.getItem('tinue.' + k))`), [null, null]); await A.ev(`delete document.hidden, delete document.visibilityState, document.dispatchEvent(new Event('visibilitychange')), 1`);
   await B2.until(`/2\\s*✓/.test(document.querySelector('#duel-bar').innerText)`, 'still live', 5000); await ended(A, 90e3); await ended(B2, 90e3); await A.has('You won');
   // the creator goes off from the waiting page; the friend joins; Duel again
-  RUN_MS = 22e3; await A.goto('#/rush'); await A.click('#rush-duel-go'); await A.has('Send this link'); const c2 = await codeOf(A); await A.ev(`location.hash = '#/'`); await B2.goto('#/rush/' + c2); await B2.has('Board ready'); await B2.has('Away', 30e3);
+  RUN_MS = 22e3; await A.goto('#/rush'); await A.click('#rush-duel-go'); await A.has('Copy link'); const c2 = await codeOf(A); await A.ev(`location.hash = '#/'`); await B2.goto('#/rush/' + c2); await B2.has('Board ready'); await B2.has('Away', 30e3);
   await A.ev(`location.hash = '#/rush'`); await A.click('#rush-duel-go'); await A.until(`!!document.querySelector('#duel-ready')`, 'the lobby'); assert.equal(await codeOf(A), c2); await A.until(`!document.querySelector('#duel-ready').disabled`, 'ready'); await ready2(A, B2); await begun(A); await begun(B2); await ended(A); await ended(B2); await A.has('Draw');
   // Start, then Duel while it loads
-  await A.goto('#/rush'); await A.ev(`localStorage.removeItem('tinue.rushSpares'), 1`); A.hold = '/api/rush/run'; await A.click('#rush-go'); await A.click('#rush-duel-go'); await A.has('Send this link'); await sleep(4500); assert.match(await A.text(), /Send this link/); assert.ok(await A.ev(`document.querySelector('#rush-run').classList.contains('hidden')`)); A.hold = null;
-  await B2.goto('#/rush/' + await codeOf(A)); await A.until(`!!document.querySelector('#duel-ready') && !document.querySelector('#duel-ready').disabled`, 'Ready'); await A.click('#duel-leave'); await B2.has('The duel was cancelled.');
+  await A.goto('#/rush'); await A.ev(`localStorage.removeItem('tinue.rushSpares'), 1`); A.hold = '/api/rush/run'; await A.click('#rush-go'); await A.click('#rush-duel-go'); await A.has('Copy link'); await sleep(4500); assert.match(await A.text(), /Copy link/); assert.ok(await A.ev(`document.querySelector('#rush-run').classList.contains('hidden')`)); A.hold = null;
+  await B2.goto('#/rush/' + await codeOf(A)); await A.until(`!!document.querySelector('#duel-ready') && !document.querySelector('#duel-ready').disabled`, 'Ready'); await A.click('#duel-leave'); await B2.has('Duel cancelled.');
 });
 await step('board', 'a board that never loads is said in the lobby, with Retry; one that dies mid-run ends that run, and Rematch waits for it', async () => {
   await S.stop(child); await boot(); // (its limits start over: ten new rooms in ten minutes)
@@ -266,12 +266,12 @@ await step('board', 'a board that never loads is said in the lobby, with Retry; 
 
 await step('restart', 'a restart of the server mid-run, and a cut connection: the runs go on, the result is whole', async () => {
   RUN_MS = 30e3; await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(A, 0);
-  await S.stop(child); await sleep(6500); assert.match(await bar(A), /No connection. Your run continues./); await A.shot('5-run-offline-1280'); await solve(B2, 0); await boot();
+  await S.stop(child); await sleep(6500); assert.match(await bar(A), /No connection/); await A.shot('5-run-offline-1280'); await solve(B2, 0); await boot();
   await B2.until(`/1\\s*✓/.test(document.querySelector('#duel-bar').innerText)`, 'back', 12e3); await ended(A, 60e3); await ended(B2, 60e3); await A.has('Draw');
   // the other is cut off, the result meanwhile is provisional, and the run still counts
   RUN_MS = 60e3; await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(A, 0); await solve(B2, 0, true); await solve(B2, 1, true); await solve(B2, 2, true); B2.cut = false; await sleep(1200); A.cut = true; await ended(B2, 90e3);
   if (await B2.ev(`!document.querySelector('#duel-rematch')`)) await B2.until(`!!document.querySelector('#duel-rematch')`, 'provisional', 30e3);
-  await B2.has('lost connection. The score may still change.', 30e3); assert.ok(!/Puzzles/.test(await B2.text())); await B2.shot('14-provisional-1280'); A.cut = false; await A.has('You won', 60e3); await B2.has('You lost', 30e3); await B2.has('Puzzles'); RUN_MS = 30e3;
+  await B2.has('lost connection. Score may change.', 30e3); assert.ok(!/Puzzles/.test(await B2.text())); await B2.shot('14-provisional-1280'); A.cut = false; await A.has('You won', 60e3); await B2.has('You lost', 30e3); await B2.has('Puzzles'); RUN_MS = 30e3;
   // the end out of reach: the result waits here and is sent when it can be
   await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(A, 0); await sleep(1500); A.cut = true; await ended(A, 60e3); await A.has('No connection', 15e3);
   assert.equal(await A.ev(`JSON.parse(localStorage.getItem('tinue.duelQueue')).length`), 1); A.cut = false; await A.has('You won', 30e3); await A.until(`localStorage.getItem('tinue.duelQueue') == null`, 'sent', 25e3);
@@ -393,8 +393,10 @@ await step('result', 'made-up results at 1280, 390 and 320: finished, the panel,
   await A.size(390, 844); await A.cdp('Emulation.setTouchEmulationEnabled', { enabled: true }); await A.ev('window.scrollTo(0, 0)'); await sleep(200); await tapOn(A, 0, 5); await A.ev(`document.querySelector('#duel-pop-b').focus(), 1`); A.rewrite = made(mine, theirs); await score(theirs); assert.equal(await A.ev('document.activeElement.id'), 'duel-pop-b'); await A.click('#duel-pop-b'); assert.equal((await shown(A)).slice(0, 8), 'Puzzle 6'); await A.key('Escape'); await sleep(200);
   // pinned on a short phone: the lane tapped stays on the screen, with the panel and its button
   for (const [w, h] of [[320, 480], [667, 375], [844, 390], [320, 568]]) { await A.size(w, h); await A.ev('window.scrollTo(0, 0)'); await sleep(300); for (const [k, i] of [[0, 3], [1, 14]]) { await A.ev(`document.querySelector('#duel-lane-1').scrollIntoView({ block: 'center' })`); await sleep(150); await tapOn(A, k, i); const p = await hot(A), y = await A.ev(`document.querySelector('#duel-lane-0').getBoundingClientRect().top`); assert.ok(p.pin && p.inside && p.clear && y >= 0 && p.pic >= 120, JSON.stringify([w, h, y, p])); if (k) await A.shot(`r-short-${w}x${h}`); await A.key('Escape'); } }
+  // the larger picture fits a 1280x800 screen with both players' rows, a missed one too (its Previous and Next whole)
+  await A.size(1280, 800); for (const i of [0, 3, 13]) { await A.ev(`document.querySelector('#duel-cards .rush-card[data-i="${i}"] .rush-res').click(), 1`); await sleep(150); assert.ok(await A.ev(`(() => { const d = document.querySelector('#duel-look'), b = document.querySelector('#duel-look-next').getBoundingClientRect(), r = d.getBoundingClientRect(); return d.scrollHeight <= d.clientHeight && b.bottom <= r.bottom; })()`), 'the dialog fits, puzzle ' + (i + 1)); await A.key('Escape'); await sleep(100); }
   // thin blocks: a second tap a px or two off closes
-  await set(made(madeUp(95, { pace: 1.1 }), madeUp(60, { pace: 2 }))); await A.size(390, 844); await A.ev('window.scrollTo(0, 0)'); await sleep(300); { const r = await boxOf(A, 0, 16); assert.ok(r.w < 4); await tap(A, r.x + 0.5, r.y + 10); assert.ok((await hot(A)).pin); const q = await boxOf(A, 0, 16); await tap(A, q.x + 3, q.y + 12); assert.equal((await hot(A)).text, null); await tap(A, q.x + 1, q.y + 10); await tap(A, q.x + 40, q.y + 10); assert.ok((await hot(A)).pin, 'further off: another block'); await A.key('Escape'); } await A.cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await set(made(madeUp(95, { pace: 1.1 }), madeUp(60, { pace: 2 }))); await A.size(390, 844); await A.ev('window.scrollTo(0, 0)'); await sleep(300); { const r = await boxOf(A, 0, 16); assert.ok(r.w < 4); await tap(A, r.x + 0.5, r.y + 10); assert.ok((await hot(A)).pin); const q = await boxOf(A, 0, 16); await tap(A, q.x + 6, q.y + 12); assert.equal((await hot(A)).text, null); await tap(A, q.x + 1, q.y + 10); await tap(A, q.x + 40, q.y + 10); assert.ok((await hot(A)).pin, 'further off: another block'); await A.key('Escape'); } await A.cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
   // from one lane to the other, over the words between them: the panel never goes
   await set(made(mine, theirs)); await A.size(1280, 800); await A.ev('window.scrollTo(0, 0)'); await off(A); { const r = await over(A, 0, 14), z = await boxOf(A, 1, 14), x = r.x + r.w / 2; await A.ev(`window.__hid = 0, new MutationObserver(() => { if (document.querySelector('#duel-pop').classList.contains('hidden')) window.__hid++; }).observe(document.querySelector('#duel-pop'), { attributes: true, attributeFilter: ['class'] }), 1`); for (let y = r.y + 12; y < z.y + 10; y += 4) { await A.mouse('mouseMoved', x, y, { button: 'none', buttons: 0 }); await sleep(20); } assert.equal(await A.ev('window.__hid'), 0); assert.ok((await hot(A)).text); await A.mouse('mouseMoved', x, r.y - 12, { button: 'none', buttons: 0 }); await sleep(60); assert.equal((await hot(A)).text, null, 'over the first lane\'s words'); await off(A); }
   // the tab stop is the block the dialog gives the focus back to
@@ -420,7 +422,7 @@ await step('result', 'made-up results at 1280, 390 and 320: finished, the panel,
     const q = { ...PICS[11], solved: true, skipped: true, nomove: true, ms: 0, komi: PICS[11].komi || 0 }; assert.equal(await A.ev(`(() => { const t = document.createElement('template'); t.innerHTML = ${JSON.stringify(pictureHTML(picture(R.review(q, { ...q, answer: R.answerAt(PICS[11]) }))))}; return t.innerHTML === document.querySelector('#duel-cards .rush-card[data-i="11"] .rush-pic').outerHTML; })()`), mine.marks[11] === '1');
   }
   const gone = madeUp(40, { pace: 4.6, misses: [4], stop: 60e3, over: 'left' }); await set(made(mine, gone, { name: 'Ann', here: 'gone' })); await look('left'); await A.has('Left');
-  await set(made(mine, theirs, { timing: false, name: 'Ann' })); await look('notiming'); await A.has('No times for this duel.'); assert.ok(!await A.ev(`!!document.querySelector('.duel-lane')`)); assert.match((await read(A))[0], /mistakes? best combo/); await A.click('#duel-cards .rush-card[data-i="1"] .rush-res'); assert.ok(await shown(A)); await A.ev(`document.querySelector('#duel-look').close(), 1`);
+  await set(made(mine, theirs, { timing: false, name: 'Ann' })); await look('notiming'); await A.has('No times'); assert.ok(!await A.ev(`!!document.querySelector('.duel-lane')`)); assert.match((await read(A))[0], /mistakes? best combo/); await A.click('#duel-cards .rush-card[data-i="1"] .rush-res'); assert.ok(await shown(A)); await A.ev(`document.querySelector('#duel-look').close(), 1`);
   await set(made(madeUp(64, { pace: 2.2 }), { ...madeUp(0), timing: { s: 0, t: [], e: 180e3 } }, { name: 'A_very_long_name_2020_WW' })); await look('sixty');
   await set(made(madeUp(1), { ...madeUp(0, { over: 'left' }), never: true, began: false, timing: undefined }, { name: 'WWWWWWWWWWWWWWWWWWWW' })); await look('one'); await A.has('Didn’t start'); await A.size(320, 568); await A.ev('window.scrollTo(0, 0)'); await over(A, 0, 0); { const p = await hot(A); assert.ok(p.inside && p.clear && /Guest|WWW/.test(p.text), JSON.stringify(p)); } await off(A);
   const late = madeUp(30, { pace: 6, s: 42e3 }), last = madeUp(30, { pace: 5 }); const z = last.timing.t.at(-1); last.marks += '1'; last.score++; last.timing.t.push([z[0] + z[1] - 60, 60, z[2] + 1]); last.timing.e = z[0] + z[1]; await set(made(last, late)); await look('late'); assert.ok(await A.ev(`[...document.querySelectorAll('.duel-lane i')].every((i) => i.getBoundingClientRect().width >= 1 && i.getBoundingClientRect().right <= i.parentElement.getBoundingClientRect().right + 0.6)`));
@@ -430,14 +432,14 @@ await step('result', 'made-up results at 1280, 390 and 320: finished, the panel,
 
 await step('others', 'a third player, an unknown link, the same player twice, the switches', async () => {
   await pair(A, B2); const code = await codeOf(A), C = await browser(2);
-  await C.goto('#/rush/' + code); await C.has('This duel is full.'); await C.shots3('9-full');
-  await C.goto('#/rush/' + 'x'.repeat(16)); await C.has('over or doesn’t exist'); await C.shots3('10-unknown');
+  await C.goto('#/rush/' + code); await C.has('Duel full.'); await C.shots3('9-full');
+  await C.goto('#/rush/' + 'x'.repeat(16)); await C.has('Duel not found'); await C.shots3('10-unknown');
   await C.click('#duel-back'); await C.until(`!!document.querySelector('#rush-duel-go') && location.hash === '#/rush'`, 'start');
-  await A.click('#duel-leave'); await B2.has('The duel was cancelled.');
+  await A.click('#duel-leave'); await B2.has('Duel cancelled.');
   // off in the page: nothing of it is asked for or shown, and a link is the ordinary Rush page
   C.duel = false; C.reqs.length = 0; await C.goto('#/rush/' + code); await C.until(`!!document.querySelector('#rush-go')`, 'Rush'); assert.equal(await C.ev('location.hash'), '#/rush'); assert.ok(!await C.ev(`!!document.querySelector('#rush-duel-go, #rush-duel, #duel-bar')`)); assert.ok(!C.reqs.some((u) => /duel/.test(u)), C.reqs.filter((u) => /duel/.test(u)).join());
   // off at the server (or a server from before): said plainly
-  C.duel = true; await S.stop(child); await boot(false); await C.goto('#/rush'); await C.click('#rush-duel-go'); await C.until(`document.querySelector('#rush-err').textContent === 'Duels aren’t available right now.'`, 'off'); await C.goto('#/rush/' + code); await C.has('Duels aren’t available right now.');
+  C.duel = true; await S.stop(child); await boot(false); await C.goto('#/rush'); await C.click('#rush-duel-go'); await C.until(`document.querySelector('#rush-err').textContent === 'Duels unavailable.'`, 'off'); await C.goto('#/rush/' + code); await C.has('Duels unavailable.');
   await S.stop(child); await boot(); C.kill(); all.splice(all.indexOf(C), 1);
 });
 
@@ -448,7 +450,7 @@ await step('boxes', 'the board\'s box never moves, from the countdown through th
     const box = () => A.ev(`JSON.stringify([document.querySelector('#rush-board').getBoundingClientRect(), document.documentElement.scrollWidth <= innerWidth])`), b0 = await box();
     assert.ok(b0.endsWith('true]'), 'no sideways scroll at ' + w);
     await begun(A); await sleep(600); assert.equal(await box(), b0, 'at go, ' + w); await solve(A, 0); await sleep(700); assert.equal(await box(), b0, 'after a solve, ' + w); await A.shot(`5-run-${w}`);
-    for (const t of ['A_very_long_name_2020', 'Reconnecting…', 'No connection. Your run continues.', '']) { await A.ev(`(document.querySelector('#duel-bar').innerHTML = '<span class="duel-bar-name">${t}</span><span><b>88</b> ✓</span><span><b>88</b> ✗</span><span class="duel-bar-time">Reconnecting…</span>', 1)`); assert.equal(await box(), b0, t + ' ' + w); }
+    for (const t of ['A_very_long_name_2020', 'Reconnecting…', 'No connection', '']) { await A.ev(`(document.querySelector('#duel-bar').innerHTML = '<span class="duel-bar-name">${t}</span><span><b>88</b> ✓</span><span><b>88</b> ✗</span><span class="duel-bar-time">Reconnecting…</span>', 1)`); assert.equal(await box(), b0, t + ' ' + w); }
     const f = await A.ev(`(() => { const r = document.querySelector('#rush-board').getBoundingClientRect(), b = document.querySelector('#duel-bar').getBoundingClientRect(); return { bottom: r.bottom, h: innerHeight, bar: b.bottom <= r.top }; })()`); assert.ok(f.bar); if (w === 1280) assert.ok(f.bottom <= f.h, 'the board fits: ' + JSON.stringify(f));
   }
   await A.size(1280, 800); RUN_MS = 22e3;

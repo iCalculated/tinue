@@ -676,6 +676,7 @@ table.t.hist tr.day th { background: var(--bg3); color: var(--fg); padding: 5px 
 .duel-pop-txt { flex: 1; min-width: 0; display: grid; gap: 4px; align-content: start; }
 .duel-pop button { margin-top: 6px; border-radius: 0; }
 .duel-pop .tb-lab { font-size: 8px; width: auto; height: auto; line-height: 1; padding: 1px 2px; }
+.duel-res .rush-dlg-body .rush-pic { max-width: min(100%, calc(100dvh - 400px)); } /* (two players' rows over it) */
 .duel-res .rush-card, .duel-res .rush-card .rush-res, .duel-res .rush-pic, .duel-res .rush-dlg { border-radius: 0; }
 .duel-res .rush-card { contain-intrinsic-size: auto 290px; }
 .duel-res .rush-card.sel { outline: 2px solid var(--fg-hi); }
