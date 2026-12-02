@@ -8,7 +8,7 @@
 #   BETA=<label>     marks the build as a beta (a badge with the label, noindex).
 #   ANALYSIS=0       without the analysis view after a puzzle (engine lines, chances, arrows: app.js ANALYSIS). On by
 #                    default, in the production build and the beta alike.
-#   DUEL=1           with Rush duels (public/duel.js). Off by default (the production build); build-beta.sh turns it on.
+#   DUEL=0           without Rush duels (public/duel.js). On by default.
 #   --dry-run    check the inputs, print every destructive step, write nothing (also DRY_RUN=1)
 #   --all-stubs  rewrite every puzzle page (also STUBS=all); by default the old puzzle/ is kept across the build and
 #                only pages whose content changed are rewritten (scripts/build-stubs.mjs): the same output, fewer writes
@@ -49,7 +49,7 @@ if [ -n "$DRY" ]; then
   [ "$STUBS" = all ] || [ ! -d "$OUT/puzzle" ] || echo "[dry-run] mv $OUT/puzzle $SITE/.tinue-stubs-keep (kept across the rebuild)"
   echo "[dry-run] rm -rf $OUT (all but .git); copy public/, shared/, tiltak/, syntaks/ into it; sed -i the ENGINE hash, preconnect and ?v= stamps"
   [ -z "$DOMAIN" ] || echo "[dry-run] for $SITE_URL: moved/import.js (from $OLD_URL) into $OUT/index.html; write CNAME ($DOMAIN), .nojekyll, 404.html"
-  echo "[dry-run] write $OUT/config.js (API $API, analysis view $([ "${ANALYSIS:-1}" = 1 ] && echo on || echo off), duels $([ "$DUEL" = 1 ] && echo on || echo off)), $OUT/version.json"
+  echo "[dry-run] write $OUT/config.js (API $API, analysis view $([ "${ANALYSIS:-1}" = 1 ] && echo on || echo off), duels $([ "${DUEL:-1}" = 1 ] && echo on || echo off)), $OUT/version.json"
   [ "$STUBS" = none ] && { echo "[dry-run] no puzzle pages (STUBS=none)"; exit 0; }
   [ "$STUBS" = all ] || [ ! -d "$OUT/puzzle" ] || echo "[dry-run] mv $SITE/.tinue-stubs-keep $OUT/puzzle"
   [ -d "$OUT/puzzle" ] && [ "$STUBS" != all ] && node --no-warnings scripts/build-stubs.mjs "$OUT" "$SITE_URL" "$API" --dry-run \
@@ -112,8 +112,8 @@ printf '{"v":%s,"sha":"%s"}\n' "$V" "$SHA" > "$OUT/version.json"
 printf "window.TINUE_BUILD = %s;\n" "$V" >> "$OUT/config.js"
 # The analysis view: on unless ANALYSIS=0, which says off in so many words.
 if [ "${ANALYSIS:-1}" = 1 ]; then printf "window.TINUE_ANALYSIS = true;\n" >> "$OUT/config.js"; else printf "window.TINUE_ANALYSIS = false;\n" >> "$OUT/config.js"; fi
-# Rush duels: off unless DUEL=1 exactly.
-if [ "$DUEL" = 1 ]; then printf "window.TINUE_DUEL = true;\n" >> "$OUT/config.js"; else printf "window.TINUE_DUEL = false;\n" >> "$OUT/config.js"; fi
+# Rush duels: on unless told otherwise (DUEL=0, or anything but 1), which says off in so many words.
+if [ "${DUEL:-1}" = 1 ]; then printf "window.TINUE_DUEL = true;\n" >> "$OUT/config.js"; else printf "window.TINUE_DUEL = false;\n" >> "$OUT/config.js"; fi
 # No puzzle pages: the page keeps puzzles on hash routes (app.js STUBS). A beta: its badge, and kept out of search.
 [ "$STUBS" = none ] && printf "window.TINUE_STUBS = false;\n" >> "$OUT/config.js"
 if [ -n "$BETA" ]; then

@@ -87,7 +87,7 @@ test('a real beta build (when the engine binary is here): its own directory, mar
   assert.match(cfg, /window\.TINUE_STUBS = false;/);
   assert.match(cfg, /window\.TINUE_BETA = '[A-Za-z0-9@._\/ -]+';/);
   assert.match(cfg, /^window\.TINUE_ANALYSIS = true;$/m, 'the analysis view, as in every build');
-  assert.deepEqual(cfg.match(/^window\.TINUE_DUEL = .*$/gm), ['window.TINUE_DUEL = true;'], 'duels: the beta only');
+  assert.deepEqual(cfg.match(/^window\.TINUE_DUEL = .*$/gm), ['window.TINUE_DUEL = true;'], 'duels: as in every build');
   const ver = JSON.parse(fs.readFileSync(path.join(out, 'version.json'), 'utf8')).v;
   assert.match(fs.readFileSync(path.join(out, 'rush.js'), 'utf8'), new RegExp(`import\\('\\./duel\\.js\\?v=${ver}'\\)`));
   const html = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
@@ -117,8 +117,8 @@ test('a real production build (no puzzle pages here): the analysis view on, its 
   assert.deepEqual([said({ ANALYSIS: '' }), said({ ANALYSIS: '1' }), said({ ANALYSIS: '0' })], ['on', 'on', 'off']);
   if (!fs.existsSync(root + 'public/syntaks/syntaks.wasm')) { console.log('   (skipped: no public/syntaks/syntaks.wasm in this checkout)'); fs.rmSync(site, { recursive: true }); return; }
   const duels = (a) => sh('build-static.sh', ['--dry-run'], { ...E, ...a }).stdout.match(/duels (on|off)/)?.[1];
-  assert.deepEqual([undefined, '', '0', '1', 'true', '11', ' 1'].map((DUEL) => duels({ DUEL })), ['off', 'off', 'off', 'on', 'off', 'off', 'off'], 'duels: off unless 1 exactly');
-  for (const [ANALYSIS, want, DUEL, duel] of [['', 'true', '', 'false'], ['0', 'false', 'yes', 'false']]) {
+  assert.deepEqual([undefined, '', '0', '1', 'true', '11', ' 1'].map((DUEL) => duels({ DUEL })), ['on', 'on', 'off', 'on', 'off', 'off', 'off'], 'duels: on by default, off for anything but 1');
+  for (const [ANALYSIS, want, DUEL, duel] of [['', 'true', '', 'true'], ['0', 'false', 'yes', 'false']]) {
     const r = sh('build-static.sh', [], { ...E, ANALYSIS, DUEL });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const out = path.join(site, 'tinue'), cfg = fs.readFileSync(path.join(out, 'config.js'), 'utf8');
