@@ -165,6 +165,7 @@
   .ana-strip .mv[data-v]::after { content: none; }
   .puzzle-page.ana-on .moves .ana-tape .ana-back { width: 72px; margin: 0; font-size: 12px; text-align: right; }
   .puzzle-page.ana-on .moves .dock .nav { grid-template-columns: repeat(4, 1fr) 44px 60px; gap: 6px; }
+  .puzzle-page.ana-on:is(.zen *) .moves .dock .nav { grid-template-columns: repeat(4, 1fr) 44px 60px 36px; } /* (style.css .zen-only) */
   .puzzle-page.ana-on .moves .dock .nav .ana-sw { width: auto; margin: 0; border: 1px solid var(--line); background: var(--bg3); border-radius: var(--r-ctl); }
   .puzzle-page.ana-on .moves .dock .nav .thr-t { width: auto; height: 40px; padding: 0; border-radius: var(--r-ctl); background: var(--bg3); font-size: 11.5px; letter-spacing: 0; }
   .puzzle-page.ana-on .moves .dock .nav .thr-t[aria-pressed="true"] { background: rgba(236, 122, 116, .2); }
