@@ -419,6 +419,7 @@ table.t.hist tr.day th { background: var(--bg3); color: var(--fg); padding: 5px 
 /* What goes keeps its room (the header's strip, the panels' heights, moved below what stays), so neither the board nor the
    page's height, scroll or scrollbar changes. Errors, notices, the update bar and the result card stay. */
 .zen-exit.zen-exit { display: none; }
+.top:focus { outline: 0; } /* (where focus goes when the exit, pressed from the keyboard, is gone) */
 .zen .top { position: relative; background: none; border-color: transparent; }
 .zen .top > :not(.zen-exit), .zen .credits, .zen :is(#session, #info, .controls, #rush-strip), .zen #view-puzzle .delta { visibility: hidden; }
 .zen .side > :is(#session, #info, .controls) { order: 1; }
@@ -431,11 +432,11 @@ table.t.hist tr.day th { background: var(--bg3); color: var(--fg); padding: 5px 
 .zen .puzzle-page:not(.analysis) .moves .nav { margin-top: 0; padding-top: 0; border-top: 0; }
 /* the dock's link to PTN Ninja, for the info panel's */
 html:not(.zen) .moves .nav .zen-only { display: none; }
-/* touch: no room kept under the board (nothing there moves it; no scrollbar) */
+/* touch: no room kept under the board, unless turned on scrolled down (a shorter page would scroll, and move the board) */
 @media (pointer: coarse) {
-  .zen .credits, .zen :is(#session, #info, .controls, #rush-strip) { display: none; }
-  .zen .puzzle-page:not(.analysis, .peek, .missed) .moves { height: 0; padding: 0; overflow: hidden; }
-  .zen .puzzle-page:not(.analysis) .moves > * { flex: none; }
+  .zen:not(.zen-room) .credits, .zen:not(.zen-room) :is(#session, #info, .controls, #rush-strip) { display: none; }
+  .zen:not(.zen-room) .puzzle-page:not(.analysis, .peek, .missed) .moves { height: 0; padding: 0; overflow: hidden; }
+  .zen:not(.zen-room) .puzzle-page:not(.analysis) .moves > * { flex: none; }
 }
 @media (prefers-reduced-motion: reduce) { .zen .zen-exit.zen-exit { transition: none; } }
 

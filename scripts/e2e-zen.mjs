@@ -127,7 +127,7 @@ await step('off by default; z: everything but the board and the turn goes, and c
     }
     await click('.zen-exit'); assert.equal(await zen(), false); assert.equal(await box(), a); assert.equal(await ev(`document.querySelector('#zen-live').textContent`), 'Zen mode off');
     assert.ok(await ev(`document.documentElement.scrollWidth <= innerWidth`));
-    for (const y of [0, 60, 200, 5000]) { await ev(`scrollTo(0, ${y}), 1`); await sleep(120); if (w > 700) await steady(`scrolled ${y} at ${w}`); }
+    for (const y of [0, 60, 200, 5000]) { await ev(`scrollTo(0, ${y}), 1`); await sleep(120); await steady(`scrolled ${y} at ${w}`); } await ev(`scrollTo(0, 0), 1`);
   }
   await size(1280, 1000); await ev(`(() => { const s = document.createElement('style'); s.textContent = '::-webkit-scrollbar { width: 15px }'; document.head.append(s); scrollTo(0, 0); return 1; })()`);
   for (const h of [700, 900, 1000, 1150, 1400]) { await size(1280, h); await steady('a classic scrollbar, ' + h); }
@@ -137,7 +137,12 @@ await step('where z does nothing', async () => {
   await size(1280, 800); await goto(PZ, { prefs: PREFS }); await ready();
   for (const m of [1, 2, 4, 8]) { await key('z', { modifiers: m }); assert.equal(await zen(), false, 'modifier ' + m); }
   for (const sel of ['#ptn-in', '#theme', '#difficulty']) { await ev(`(document.querySelector('${sel}').focus(), 1)`); await key('z'); assert.equal(await zen(), false, sel); await ev(`(document.activeElement.blur(), document.querySelector('#ptn-in').value = '', 1)`); }
-  await click('#claim-open'); await key('z'); assert.equal(await zen(), false, 'a name being typed'); await key('Escape', { code: 'Escape' });
+  await click('#claim-open'); await key('z'); assert.equal(await zen(), false, 'a name being typed'); 
+  await ev(`(document.querySelector('#token-open').focus(), 1)`); await key('z'); assert.equal(await zen(), false, 'the claim popover open'); await there('the popover', '#claim-name');
+  await key('Escape', { code: 'Escape' });
+  // the exit pressed from the keyboard: focus goes to the header, not lost
+  await ev(`document.activeElement.blur(), 1`); await key('z'); assert.equal(await zen(), true, 'the popover closed: z again'); await ev(`(document.querySelector('.zen-exit').focus(), 1)`); assert.ok(await ev(`document.activeElement.classList.contains('zen-exit')`), 'the exit takes focus'); await key('Enter', { code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+  assert.equal(await zen(), false); assert.equal(await ev(`document.activeElement.className`), 'top');
   await ev(`document.activeElement.blur(), 1`);
   await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, autoRepeat: true }); assert.equal(await zen(), false, 'a repeat');
   // from PTN Ninja's frame (the keys it doesn't use), held too: once
@@ -176,6 +181,7 @@ await step('the whole trainer in zen: a miss, a step back, Confirm, solved, Next
     const a = await box();
     await miss(); await until(`!document.querySelector('#confirm-bar').classList.contains('idle')`, 'held'); await there('held', '#confirm-yes', '#confirm-no'); await shot(`confirm-${w}-zen`);
     await key('z'); assert.equal(await zen(), false); await there('z keeps a held move', '#confirm-yes'); await key('z'); assert.equal(await box(), a);
+    await click('.zen-exit'); assert.equal(await zen(), false, 'the exit, with a move held'); await there('the exit keeps a held move', '#confirm-yes'); await key('z');
     await sleep(700); await click('#confirm-yes'); await until(`/not the move/.test(document.querySelector('#feedback h2').textContent)`, 'a miss', 40e3); await sleep(1500);
     await there('missed', '#feedback h2', '[data-act="solution"]', '#moves .nav [data-step="prev"]', '#moves a[data-ninja]'); await gone('missed', ...CHROME_OF_PAGE, '#moves .mscroll');
     await shot(`missed-${w}-zen`); await steady('missed ' + w);
@@ -184,7 +190,7 @@ await step('the whole trainer in zen: a miss, a step back, Confirm, solved, Next
     await there('solved', '[data-act="next"]', '#moves [data-step="prev"]', '.ana-sw'); await gone('solved', ...CHROME_OF_PAGE, '#view-puzzle .delta');
     await until(`[...document.querySelectorAll('#moves a[data-ninja], .dock a[data-ninja], #info a[data-ninja]')].length > 0`, 'PTN Ninja');
     await there('solved', '#moves a[data-ninja]');
-    await shot(`solved-${w}-zen`); await steady('solved ' + w); await key('z'); await sleep(300); await shot(`solved-${w}-off`); await there('off', '#info', '#session'); await gone('off', '.zen-only'); await key('z');
+    await shot(`solved-${w}-zen`); await steady('solved ' + w); await ev(`scrollTo(0, 5000), 1`); await sleep(120); await steady('solved, scrolled ' + w); await ev(`scrollTo(0, 0), 1`); await key('z'); await sleep(300); await shot(`solved-${w}-off`); await there('off', '#info', '#session'); await gone('off', '.zen-only'); await key('z');
     const id = await ev('location.href'); await ev(`([...document.querySelectorAll('[data-act="next"]')].find((x) => x.getClientRects().length && x.getBoundingClientRect().width > 1).click(), 1)`); await until(`location.href !== ${JSON.stringify(id)}`, 'next'); assert.equal(await zen(), true);
   }
   await size(1280, 800);

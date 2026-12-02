@@ -30,7 +30,7 @@ test('zen is this device\'s own: not among the settings of the account', () => {
 });
 
 test('nothing an error, a notice or an update prompt needs is hidden by zen', () => {
-  const zen = css.split('\n').filter((l) => /^\s*\.zen /.test(l)).join('\n');
+  const zen = css.split('\n').filter((l) => /^\s*\.zen[ :]/.test(l)).join('\n');
   assert.ok(zen);
   for (const id of ['feedback', 'build-bar', 'two-bar', 'board-down', 'confirm', 'dock', 'rush-note', 'rush-hud', 'duel-bar', 'rush-skip', 'rush-giveup', 'rush-last']) assert.ok(!zen.includes(id), id);
 });

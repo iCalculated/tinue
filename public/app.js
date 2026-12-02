@@ -2249,7 +2249,7 @@ $('#confirm-no').addEventListener('click', () => pendingEvent({ type: 'button', 
 // A tap anywhere else on the page cancels, and does only that (Hint, a move in the list, a link: press again). (PTN
 // Ninja's taps stay inside its frame, and its board is off meanwhile.)
 document.addEventListener('click', (e) => {
-  if (!pend || e.target.closest?.('#confirm-bar')) return;
+  if (!pend || e.target.closest?.('#confirm-bar, .zen-exit')) return; // (leaving zen mode is not a move elsewhere: the held one stays, as with z)
   e.stopPropagation(); e.preventDefault();
   pendingEvent({ type: 'elsewhere' });
 }, true);
@@ -2350,20 +2350,28 @@ function setSetting(key, value, from = 'here') {
 // a key flips it, and a phone and a desktop differ. index.html sets the class before the first paint.
 let zen = store.get('zen', false) === true, zenKeyAt = -1e9;
 const boardOn = () => !$('#view-puzzle').classList.contains('hidden') || !!document.querySelector('#view-rush:not(.hidden) #rush-run:not(.hidden)');
-const applyZen = () => document.documentElement.classList.toggle('zen', zen && boardOn());
+const applyZen = (room = null) => {
+  const c = document.documentElement.classList, on = c.toggle('zen', zen && boardOn());
+  if (!on || typeof room === 'boolean') c.toggle('zen-room', on && room === true); // (style.css: turned on scrolled down, touch keeps the room too)
+};
 function setZen(on, from = 'settings') {
   zen = on;
   if (from !== 'tab') { store.set('zen', on); unsaved = store.get('zen', false) !== on; } // (not kept: on for this visit, and Settings says so)
-  applyZen();
+  applyZen(on && window.scrollY > 0);
   if (from === 'play') zenSay.textContent = `Zen mode ${on ? 'on' : 'off'}`;
   showSettings();
 }
 const zenSay = Object.assign(document.createElement('div'), { id: 'zen-live', className: 'sr-only' });
 zenSay.setAttribute('role', 'status');
 document.body.append(zenSay);
-const zenExit = Object.assign(document.createElement('button'), { type: 'button', className: 'link zen-exit', innerHTML: 'Zen mode <span aria-hidden="true">×</span>', onclick: () => setZen(false, 'play') });
+const zenExit = Object.assign(document.createElement('button'), { type: 'button', className: 'link zen-exit', innerHTML: 'Zen mode <span aria-hidden="true">×</span>', onclick: () => {
+  const kept = document.activeElement === zenExit;
+  setZen(false, 'play');
+  if (kept) $('header.top').focus({ preventScroll: true }); // (its button is gone: the header, not a link a held Enter would follow)
+} });
 zenExit.setAttribute('aria-label', 'Exit zen mode');
-$('header.top')?.append(zenExit);
+$('header.top').tabIndex = -1;
+$('header.top').append(zenExit);
 window.addEventListener('tinue:section', applyZen); // (rush.js: a run starts or ends)
 window.addEventListener('storage', (e) => { if (e.key === 'tinue.zen') setZen(e.newValue === 'true', 'tab'); });
 window.addEventListener('keydown', (e) => {
@@ -2371,7 +2379,7 @@ window.addEventListener('keydown', (e) => {
   // (a key held in PTN Ninja's frame comes through as many keys, none marked a repeat: ninja.js UNHANDLED_KEY)
   const held = !e.isTrusted && performance.now() - zenKeyAt < 550;
   if (!e.isTrusted) zenKeyAt = performance.now();
-  if (held || !boardOn() || e.target?.closest?.('input, select, textarea, [contenteditable]') || document.querySelector('dialog[open]')) return;
+  if (held || !boardOn() || e.target?.closest?.('input, select, textarea, [contenteditable]') || document.querySelector('dialog[open], .menu.open')) return;
   e.preventDefault();
   setZen(!zen, 'play');
 });
