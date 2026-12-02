@@ -15,7 +15,7 @@
 //   all[i]      = [t, player's place in players, kind, puzzles finished, time played ms, score, run id]: every run, for the
 //       day's figures. kind: 0 Rush, 1 Streak, 2 duel, 3 a duel left early. Time played: PUZZLE_MS at most a puzzle (longer
 //       is somebody gone), less the clock's engine pauses. A duel run that isn't a Rush run (left, or both seats one
-//       player's) comes from duel_results, id 0, at most once; one flagged there is left out, as an implausible solo run
+//       player's) comes from duel_results, minus its pair for an id, at most once; one flagged there is left out, as an implausible solo run
 //       is refused. A left one mostly has no times stored: its puzzles count, its time is 0.
 const RUNS = 200; // runs sent in full; the players table counts every run
 export const PUZZLE_MS = 600e3;
@@ -104,7 +104,7 @@ export function rushStats(d, users) {
     try { for (const v of JSON.parse(r.puzzle_ms ?? '[]')) if (Number.isFinite(v)) ms += Math.min(Math.max(v, 0), PUZZLE_MS); } catch { /* no times */ }
     const t = r.played_at ?? r.ts, p = playerOf(w, t);
     if (left) p.rush.left++;
-    all.push([t, p.i, left ? 3 : 2, marks.length, played(ms, r.paused_ms), score, 0]);
+    all.push([t, p.i, left ? 3 : 2, marks.length, played(ms, r.paused_ms), score, -rounds.get(`${r.code}/${r.round}`).pair]);
   }
   for (const run of runs) if (run.duel) {
     const [key, seat] = run.duel, g = rounds.get(key), o = g?.seats[1 - seat];

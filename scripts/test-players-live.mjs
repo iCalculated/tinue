@@ -344,7 +344,7 @@ try {
   assert.notEqual(byRun(a1).duel[0], byRun(b1).duel[0], 'another round is another pair');
   assert.deepEqual(byRun(b1).duel.slice(1), ['delta', 'account', 2, 1], 'the one who left, with their score'); assert.equal(byRun(b1).player, 'guest lonelygi');
   assert.deepEqual(byRun(c1).duel.slice(1), ['guest onlyduel', 'guest', 2, 1]);
-  assert.deepEqual(dueled.all.filter((x) => x[2] === 3).map((x) => [dueled.players[x[1]].player, ...x.slice(3)]), [['delta', 3, 0, 2, 0], ['guest onlyduel', 2, 603000, 2, 0]]);
+  assert.deepEqual(dueled.all.filter((x) => x[2] === 3).map((x) => [dueled.players[x[1]].player, ...x.slice(3)]), [['delta', 3, 0, 2, -byRun(b1).duel[0]], ['guest onlyduel', 2, 603000, 2, -byRun(c1).duel[0]]], 'a left one carries its pair, so the page can name the opponent');
   assert.equal(dueled.all.filter((x) => x[2] === 2).length, 4);
   assert.ok(!/ROOMSECRET|SECRETTAIL|SENTINEL/.test(JSON.stringify(dueled)), 'no room code, no whole gid');
   assert.equal(dueled.players.find((p) => p.player === 'delta').duels, 1);
@@ -565,6 +565,9 @@ try {
     assert.ok(performance.now() - began < 1000, 'quick on 20k rows'); assert.ok(big.past.length >= 399);
     assert.equal(deep(PF.days(rows, day(9, 12))), deep(m), 'pure');
   } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
+  // a duel's other run, a grey guest's too: as heavy as the lit run, on a halo, the rest further down; focus kept across redraws
+  assert.match(html, /\.run\.on path, \.ru \.run\.mate path \{ stroke: var\(--c, var\(--muted\)\); stroke-width: 3/); assert.match(html, /\.run\.mate path\.halo \{ display: inline/);
+  assert.equal(html.split('...runPath(pts)').length - 1, 2); assert.match(html, /toggle\('two'/); assert.match(html, /held\) \$\('#ru-runline \.who-link'\)/);
   assert.match(html, /trainer, \$\{td\.n - td\.tr\} Rush/); assert.match(html, /tp-rduel/); assert.match(html, /class: `run[^`]*duel/);
   assert.doesNotMatch(html, /innerHTML|insertAdjacentHTML|outerHTML|<script[^>]+src=/, 'textContent only, one inline script');
 }

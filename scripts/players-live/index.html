@@ -164,7 +164,9 @@
   .ru .run circle.end { fill: var(--c, var(--thread)); stroke: var(--panel); stroke-width: 1.5; }
   .ru .run circle.miss { fill: var(--bad); stroke: var(--panel); stroke-width: 1; display: none; }
   .ru .run.top circle.miss, .ru .run.on circle.miss { display: inline; }
-  .ru.spot .run:not(.on):not(.mate) { opacity: .12; } .ru .run.on, .ru .run.mate { opacity: 1; } .ru .run.on path { stroke-width: 3; } .ru .run.mate path { stroke-width: 2; }
+  .ru.spot .run:not(.on):not(.mate) { opacity: .12; } .ru .run.on, .ru .run.mate { opacity: 1; } .ru .run.on path, .ru .run.mate path { stroke: var(--c, var(--muted)); stroke-width: 3; }
+  .ru.two .run:not(.on):not(.mate) { opacity: .05; } .ru .run.mate .end, .ru .run.on .end { fill: var(--c, var(--muted)); }
+  .ru .run path.halo { display: none; } .ru .run.on path.halo, .ru .run.mate path.halo { display: inline; stroke: var(--panel); stroke-width: 8; stroke-dasharray: none; }
   .ru .run.duel path { stroke-dasharray: 6 3; } .ru .run polygon.end { fill: var(--c, var(--thread)); stroke: var(--panel); stroke-width: 1.5; }
   .dk svg { display: block; } .dk path { fill: none; stroke: var(--muted); stroke-width: 1.75; } .dk .dash { stroke-dasharray: 6 3; } .dk circle, .dk polygon { fill: var(--muted); }
   .tag { font-size: 11px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; margin-right: 5px; } .who-link { color: inherit; font-weight: 600; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 2px; }
@@ -186,7 +188,7 @@
   .strip .cross { stroke: var(--fg); stroke-width: 1; opacity: 0; pointer-events: none; }
   .tl { display: flex; align-items: flex-start; } .chart .tl svg { width: auto; flex: none; }
   .hs { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; padding-bottom: 10px; }
-  .tm { touch-action: pan-x pan-y; } .tm.spot .run:not(.on):not(.mate) { opacity: min(var(--o, 1), .4); }
+  .tm { touch-action: pan-x pan-y; } .tm.spot .run:not(.on):not(.mate) { opacity: min(var(--o, 1), .4); } .tm.two .run:not(.on):not(.mate) { opacity: min(var(--o, 1), .3); } .tm .run.run path.halo.halo { display: none; }
   .tm .run.left circle.end { fill: var(--panel); stroke: var(--c, var(--thread)); stroke-width: 1.75; }
   .tm .brk { fill: var(--bg); } .tm .brkt { font-size: 10px; fill: var(--faint); }
   .tm .rl { paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; } .tm .rl .sc { fill: var(--fg); font-weight: 600; }
@@ -896,15 +898,16 @@ function renderPlayers(ps) {
 }
 
 // A run among the latest: its score, and who a duel was with; a click opens it below.
-const runKey = (r) => `run|${r.id}|${r.player}|${r.t}`;
+const runKey = (r) => `run|${Math.max(0, r.id)}|${r.player}|${r.t}`;
 const vs = (run) => (run.duel[1] == null ? 'duel' : `duel ${run.score}–${run.duel[3] ?? '?'} v ${short(run.duel[1])}${run.duel[4] ? ' (left)' : ''}`);
 function recentRun(r, now) {
-  const run = state.rush.runs.find((x) => x.id === r.id);
+  const run = state.rush.runs.find((x) => x.id === r.id), o = r.id < 0 ? state.rush.runs.find((x) => x.duel?.[0] === -r.id && x.player !== r.player) : null;
+  const opp = run?.duel?.[1] != null ? run.duel[1] : o?.player, score = run?.duel ? run.duel[3] : o?.score;
   const tr = h('tr', { class: `click${r.player === state.pick ? ' on' : ''}`, onclick: () => (run ? openRun(run) : pin(r.player)) }, [
     h('td', { class: 'muted', text: now - r.t < HOUR ? ago(now - r.t) : when(r.t) }),
     h('td', { class: r.who === 'guest' ? 'g' : null, text: r.who === 'guest' ? short(r.player) : r.player }),
-    h('td', { title: run?.duel?.[1] || null }, [h('span', { class: 'tag', text: KIND[r.kind] }), run?.duel?.[1] != null ? `v ${short(run.duel[1])}` : '', r.kind === 3 || run?.left ? h('span', { class: 'd', text: 'left early' }) : null]),
-    h('td', { class: 'num' }, [h('b', { text: String(r.score) }), run?.duel?.[3] != null ? `–${run.duel[3]}` : '']),
+    h('td', { title: opp || null }, [h('span', { class: 'tag', text: KIND[r.kind] }), opp != null ? `v ${short(opp)}` : '', r.kind === 3 || run?.left ? h('span', { class: 'd', text: 'left early' }) : null]),
+    h('td', { class: 'num' }, [h('b', { text: String(r.score) }), score != null ? `–${score}` : '']),
     h('td', { class: 'num muted', text: r.ms ? (r.ms < 60e3 ? `${R(r.ms / 1000)}s` : mmss(r.ms)) : '' }), h('td')]);
   if (state.seen.has('rush') && !state.seen.has(runKey(r))) tr.classList.add('new');
   return tr;
@@ -1213,6 +1216,7 @@ function prepRush(D) {
 const modeRuns = () => state.rush.runs.filter((r) => r.mode === state.rmode);
 const duelsIn = () => state.rush.runs.some((r) => r.duel); // (Streak has no duels)
 const filtered = () => { const f = state.rmode === 'rush' && duelsIn() ? state.rduel : 'all'; return modeRuns().filter((r) => f === 'all' || (f === 'duel') === !!r.duel); };
+const runPath = (pts) => { const d = pts.map(([a, b], i) => `${i ? 'L' : 'M'}${a.toFixed(1)},${b.toFixed(1)}`).join(''); return [s('path', { class: 'halo', d }), s('path', { d })]; }; // the halo: a lit run stands clear of the others, whatever its colour
 const endMark = (run, x, y) => (run.duel ? s('polygon', { class: 'end', points: `${x},${y - 4.5} ${x + 4.5},${y} ${x},${y + 4.5} ${x - 4.5},${y}` }) : s('circle', { class: 'end', cx: x, cy: y, r: 2.75 }));
 function rushRuns() {
   const runs = filtered();
@@ -1279,6 +1283,7 @@ function ruSpot(id) {
   const mate = p == null ? null : state.rush?.runs.find((r) => r.id === p)?.mate ?? null; // a duel's other run lights up too
   for (const c of ru.charts) {
     c.svg.classList.toggle('spot', p != null && c.groups.has(p));
+    c.svg.classList.toggle('two', c.groups.has(p) && c.groups.has(mate));
     for (const [k, g] of c.groups) { g.classList.toggle('on', k === p); g.classList.toggle('mate', k === mate); }
     for (const k of [mate, p]) if (c.groups.has(k)) c.lines.append(c.groups.get(k));
   }
@@ -1304,7 +1309,7 @@ function drawRuns(el, runs, o) {
   for (const { run, d } of data.slice().sort((a, b) => b.run.rank - a.run.rank)) { // strongest on top
     const pts = d.map(([a, b]) => [x(a), y(b)]), look = lookOf(run.player);
     const g = s('g', { class: `run${run.rank < 3 ? ' top' : ''}${run.duel ? ' duel' : ''}`, style: `--o:${run.o};--w:${run.w}${look ? `;--c:${look.color}` : ''}` }, [
-      s('path', { d: pts.map(([a, b], i) => `${i ? 'L' : 'M'}${a.toFixed(1)},${b.toFixed(1)}`).join('') }),
+      ...runPath(pts),
       ...o.miss(run).map(([a, b]) => s('circle', { class: 'miss', cx: x(a), cy: y(b), r: 2.75 })),
       endMark(run, ...pts.at(-1))]);
     lines.append(g); groups.set(run.id, g); geo.push({ id: run.id, run, pts, bonus: run.rank < 3 ? 2 : 0 });
@@ -1381,7 +1386,7 @@ function drawTime(el, runs, pinned) {
     for (const run of g.runs) {
       const pts = run.real.map(([a, b]) => [g.x(run.start + a), y(b)]), look = lookOf(run.player), [ex, ey] = pts.at(-1);
       const node = s('g', { class: `run${run.left ? ' left' : ''}${run.duel ? ' duel' : ''}`, style: `--o:${pinned && run.player !== pinned ? 0.12 : 1};--w:1.75${look ? `;--c:${look.color}` : ''}` }, [
-        s('path', { d: pts.map(([a, b], i) => `${i ? 'L' : 'M'}${a.toFixed(1)},${b.toFixed(1)}`).join('') }),
+        ...runPath(pts),
         ...run.rmiss.map(([a, b]) => s('circle', { class: 'miss', cx: g.x(run.start + a), cy: y(b), r: 2.5 })),
         endMark(run, ex, ey)]);
       const name = prev !== run.player || ex - named > NAMEPX || shared.has(run.player) ? short(run.player) : null; // prev, named: the last name drawn; always named when its colour is shared
@@ -1591,7 +1596,7 @@ function renderRun() {
   pick.replaceChildren(...all.slice().reverse().map((r) => new Option(`${when(r.t)} · ${short(r.player)} · ${r.duel ? vs(r) : r.score}${r.left ? ' (left early)' : ''}`, r.id)));
   if (run) pick.value = run.id;
   pick.onchange = () => { state.rsel = +pick.value; renderRun(); ruSpot(null); ru.reveal?.(state.rsel); };
-  const line = $('#ru-runline'), strip = $('#ru-strip'), tbl = $('#ru-run');
+  const line = $('#ru-runline'), held = line.contains(document.activeElement), strip = $('#ru-strip'), tbl = $('#ru-run');
   strip.replaceChildren(); tbl.tHead.replaceChildren(); tbl.tBodies[0].replaceChildren(); line.replaceChildren();
   if (!run) { line.textContent = `No ${modeName(state.rmode)} runs yet.`; return; }
   line.append(swatch(run.player) ?? '', h('b', { text: run.player }),
@@ -1602,6 +1607,7 @@ function renderRun() {
     const [, name, , score, left] = run.duel, mate = run.mate != null && state.rush.runs.find((r) => r.id === run.mate);
     line.append(' · ', h('span', { class: 'tag', text: 'Duel' }), ...(name == null ? [] : [h('b', { text: `${run.score}–${score ?? '?'}` }), ' v ', swatch(name) ?? '',
       mate ? h('button', { class: 'who-link', text: name, title: 'Their run', onclick: () => { state.rsel = mate.id; renderRun(); ruSpot(null); ru.reveal?.(mate.id); } }) : h('b', { text: name }), left ? ' (left early)' : '']));
+    if (held) $('#ru-runline .who-link')?.focus({ preventScroll: true });
   }
   const pz = run.pz, cls = (p) => (p.st === 1 ? 'ok' : p.st === 0 ? 'bad' : 'na');
   const cols = ['#', 'Puzzle', 'Rated', 'Result', 'Time', 'First touch', 'Moves', run.mode === 'rush' ? 'Combo' : null, run.mode === 'rush' ? 'Clock left' : null].filter(Boolean);
@@ -1677,7 +1683,14 @@ function renderRun() {
   svg.addEventListener('pointerleave', () => { cross.style.opacity = 0; tip.style.opacity = 0; light(null); });
 }
 
+const SEGS = ['#ru-duel', '#ru-mode', '#ru-think-seg'];
+// Draws the Rush section; a button of its that had the keyboard keeps it.
 function renderRush() {
+  const f = document.activeElement, seg = SEGS.find((q) => $(q).contains(f)), i = seg ? [...$(seg).children].indexOf(f) : -1;
+  drawRush();
+  if (i >= 0) $(seg).children[i]?.focus({ preventScroll: true });
+}
+function drawRush() {
   const D = state.rush, body = $('#ru-body'), empty = $('#ru-empty');
   if (!D || !D.total) {
     body.hidden = true; empty.hidden = false; $('#ru-count').textContent = ''; $('#ru-mode').replaceChildren();
