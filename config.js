@@ -1,7 +1,7 @@
 // Built 2026-12-01 — API at https://api.tinue.me.
 window.TINUE_API = 'https://api.tinue.me';
-window.TINUE_BUILD = 1796181211;
+window.TINUE_BUILD = 1796187719;
 window.TINUE_ANALYSIS = true;
 window.TINUE_DUEL = true;
 window.TINUE_STUBS = false;
-window.TINUE_BETA = 'main@f2afbb4c8';
+window.TINUE_BETA = 'main@eba0b2bdb';
