@@ -15,8 +15,10 @@
 // A seat: { k, player ('u<id>' | 'g<gid>'), page, n, seen, hidden, ready, board, rtt, have, gone, run }. page: the page
 // load that plays it; another page with the same seat is told "elsewhere". run: this round's, { page, began, marks,
 // combo, left, leftAt, paused, timing (duel-rules.js timingOf, or none), over: null | 'done' | 'left', auto, endedAt, final }. marks: "1101", solved or missed in
-// order: the score and the mistakes (a miss ends its puzzle). auto: called left for silence only, so a poll undoes it (the
-// result both see meanwhile is provisional: no marks). owner: the seat whose Cancel closes the lobby.
+// order: the score and the mistakes (a miss ends its puzzle). auto: called left for silence only, so a poll of its page undoes
+// it (the result meanwhile is provisional: each sees their own marks only) until that page is known to be gone (quit, below):
+// another page has the seat, or says so with { dead: the page } (its lock is free: duel.js), or the page itself says it plays nothing (quit).
+// owner: the seat whose Cancel closes the lobby.
 // Everything in a run is the browser's word: bounded, never judged. duel_results.flags says what looks off; nothing is
 // refused for it, and nothing of it is shown.
 import crypto from 'node:crypto';
@@ -218,6 +220,22 @@ CREATE TABLE IF NOT EXISTS duel_results (
   }
   // A finished run's timing has an end: the page's own, or what the room can tell.
   function sealed(room, r, at = r.endedAt) { if (r.timing && r.timing.e == null) r.timing.e = endOf(r.timing, Math.max(0, at - room.goAt)); }
+  // The run's page is gone for good: left, final, ended when it was last heard of. Its player may see the whole result.
+  function quit(room, i, t) {
+    const r = room.seats[i].run;
+    if (room.phase !== 'run' && room.phase !== 'done' || !r || r.over === 'done' || (r.over && !r.auto)) return;
+    over(r, 'left', t, false); sealed(room, r, r.leftAt);
+    ended(room, t); save(room);
+  }
+  // Another page of this player has the seat: the run's own, quiet for LEFT_MS, isn't waited for.
+  const replaced = (room, i, page, t) => { const s = room.seats[i]; if (s.page === page && s.run?.over && s.run.page !== page) quit(room, i, t); };
+  // A fresh page knows that the one playing is gone (the same browser's: duel.js). Before the run: as that one's leave.
+  function buried(room, i, dead, page, t) {
+    const s = room.seats[i], r = s.run;
+    if (typeof dead !== 'string' || dead === page || dead !== (r ?? s).page || r?.over === 'done') return;
+    if (room.phase === 'load' || (room.phase === 'run' && t < room.goAt && room.seats.every((x) => x.run.began == null))) { if (on) free(room, i, t); }
+    else if (r) { quit(room, i, t); if (s.page !== page) { s.page = page; s.n = 0; s.ready = s.board = false; s.seen = t; } }
+  }
   function over(r, how, t, auto) { if (r.over !== how) r.endedAt = t; r.over = how; r.auto = auto; r.paused = false; }
   // Both runs over: the round is done, and each has its row (from progress where no result came yet).
   function ended(room, t) {
@@ -266,21 +284,27 @@ CREATE TABLE IF NOT EXISTS duel_results (
     const out = { now: t, code: room.code, phase: room.phase, round: room.round, ep: room.ep, me: i, host: i === ownerOf(room), ...(ended && !both ? { prov: true } : {}), ...(on ? {} : { off: true }), ...(room.why ? { why: room.why } : {}),
       ...(room.note ? { note: { k: room.note.k, ...(room.note.player ? { name: nameOf(room.note.player) } : {}) } } : {}),
       ...(mine.page !== page ? { elsewhere: true } : {}), ...(room.phase === 'run' ? { goAt: room.goAt } : {}) };
-    out.seats = room.seats.map((s) => s && { name: nameOf(s.player), here: here(s, t), board: s.board, ready: s.ready, ...(s.run ? { run: runView(s.run, both, t) } : {}) });
+    out.seats = room.seats.map((s) => s && { name: nameOf(s.player), here: here(s, t), board: s.board, ready: s.ready, ...(s.run ? { run: runView(room, s.run, both, t) } : {}) });
     if (both && room.ids) out.ids = room.ids.slice(0, Math.max(...room.seats.map((s) => s.run.marks.length)));
+    // (until then: their own run and its puzzles, nothing of the other's; not in seats and ids, or an older page would draw it)
+    if (ended && !both && room.ids) { const { combo, marks, timing } = runView(room, mine.run, true, t); out.own = { combo, marks, ...(timing ? { timing } : {}), ids: room.ids.slice(0, marks.length) }; }
+    if (mine.run?.page === page && mine.run.over === 'left' && !mine.run.auto) out.out = true; // (this page's run was ended: it counts no more)
+    const ids = out.ids ?? out.own?.ids;
     // (the round's puzzles as both had them, for the result's pictures after a reload: only with the ids, and only so far)
-    if (out.ids && pics === room.round) {
+    if (ids && pics === room.round) {
       if (!(mine.pics?.r === room.round && t - mine.pics.at < PICS_MS)) mine.pics = { r: room.round, n: 0, at: t };
       mine.pics.n++;
     }
-    if (out.ids && pics === room.round && mine.pics.n <= PICS_MAX) {
-      out.pics = setOf(room, room.round)?.slice(0, out.ids.length) ?? [];
+    if (ids && pics === room.round && mine.pics.n <= PICS_MAX) {
+      out.pics = setOf(room, room.round)?.slice(0, ids.length) ?? [];
     }
     if (room.phase === 'load' && mine.page === page && mine.have !== room.round) out.set = (room.set ||= setOf(room, room.round));
     return out;
   }
-  const runView = (r, both, t) => ({ began: r.began != null, score: ones(r.marks), errors: r.marks.length - ones(r.marks), paused: r.paused, over: r.over, ...(r.over === 'left' && r.began == null ? { never: true } : {}),
-    left: Math.round(r.over ? r.left : r.paused || r.began == null ? r.left : Math.max(0, r.left - (t - r.leftAt))), ...(both ? { combo: r.combo, marks: r.marks, ...(r.timing?.t.length === r.marks.length ? { timing: r.timing } : {}) } : {}) });
+  // (a run left has its end where it was last heard of; not kept, as a late result may say another)
+  const endless = (room, r) => (r.over === 'left' && r.timing.e == null ? { ...r.timing, e: endOf(r.timing, Math.max(0, r.leftAt - room.goAt)) } : r.timing);
+  const runView = (room, r, both, t) => ({ began: r.began != null, score: ones(r.marks), errors: r.marks.length - ones(r.marks), paused: r.paused, over: r.over, ...(r.over === 'left' && r.began == null ? { never: true } : {}),
+    left: Math.round(r.over ? r.left : r.paused || r.began == null ? r.left : Math.max(0, r.left - (t - r.leftAt))), ...(both ? { combo: r.combo, marks: r.marks, ...(r.timing?.t.length === r.marks.length ? { timing: endless(room, r) } : {}) } : {}) });
 
   // Progress as a page reports it: only its own run's, only ever further along.
   function progress(room, i, p, page, t) {
@@ -353,7 +377,8 @@ CREATE TABLE IF NOT EXISTS duel_results (
     }
     settle(room, t);
     let i = seatIndex(room, b.seat);
-    if (i >= 0 && !claim(room, i, user)) i = -1;
+    // (a leave is its page's word, whoever the request comes from: a beacon carries no Authorization, perhaps another's cookie)
+    if (i >= 0 && op !== 'leave' && !claim(room, i, user)) i = -1;
 
     if (op === 'join') {
       if (!on && i < 0) return false;
@@ -361,6 +386,8 @@ CREATE TABLE IF NOT EXISTS duel_results (
       const me = callerOf(user, b);
       if (!page || (i < 0 && !me)) return bad(400, 'no player');
       if (i < 0) i = room.seats.findIndex((s) => holds(s, me));
+      if (i >= 0) { buried(room, i, b.dead, page, t); if (!room.seats[i]) i = -1; }
+      if (i < 0 && !me) return bad(403, 'seat');
       if (room.phase === 'closed') return i >= 0 && room.played ? (json(res, 200, { seat: seatToken(room, i), ...view(room, i, page, t) }), true) : bad(404, 'gone');
       if (i < 0) {
         i = room.seats.findIndex((s) => !s);
@@ -371,6 +398,7 @@ CREATE TABLE IF NOT EXISTS duel_results (
       } else {
         const s = room.seats[i], busy = (room.phase === 'load' || room.phase === 'run') && !s.run?.over;
         if (!busy || s.page === page) { if (s.page !== page) { s.page = page; s.n = 0; } if (!busy) s.ready = s.board = false; s.seen = room.touched = t; s.hidden = false; if (s.gone) { s.gone = false; save(room); } }
+        replaced(room, i, page, t);
       }
       return json(res, 200, { seat: seatToken(room, i), ...view(room, i, page, t) }), true;
     }
@@ -381,12 +409,14 @@ CREATE TABLE IF NOT EXISTS duel_results (
     if (!page) return bad(400, 'page');
 
     if (op === 'leave') {
-      if (s.page !== page && s.run?.page !== page) return json(res, 200, { ok: true }), true;
+      const quiet = room.phase === 'done' && s.run?.page === page && s.run.over === 'left' && s.run.auto; // (the round was over without it)
+      if (s.page !== page && !(room.phase === 'run' && s.run?.page === page) && !quiet || (b.p && b.p.round !== room.round)) return json(res, 200, { ok: true }), true;
       if (room.phase === 'wait' || (room.phase === 'lobby' && i === ownerOf(room))) close(room, 'cancelled', t);
       else if (room.phase === 'lobby' || room.phase === 'load' || (room.phase === 'run' && t < room.goAt && room.seats.every((x) => x.run.began == null))) free(room, i, t);
-      else if (room.phase === 'run') {
+      else if (room.phase === 'run' || quiet) {
         progress(room, i, b.p, page, t);
-        if (s.run.over !== 'done') over(s.run, 'left', t, false);
+        if (s.run.over !== 'done') quit(room, i, t);
+        if (quiet && s.page === page) s.gone = true;
         ended(room, t); save(room);
       } else if (room.phase === 'done') { s.gone = true; s.ready = false; save(room); }
       return json(res, 200, { ok: true }), true;
@@ -396,13 +426,16 @@ CREATE TABLE IF NOT EXISTS duel_results (
     if (s.page !== page) {
       const busy = (room.phase === 'load' || room.phase === 'run') && !s.run?.over;
       if (!busy && silent(s, t) > LOST_MS) { s.page = page; s.n = 0; s.ready = s.board = false; }
+      buried(room, i, b.dead, page, t);
+      if (!room.seats[i]) return bad(403, 'seat'); // (given up as its page would have: it joins again)
     }
+    replaced(room, i, page, t);
     if (s.page === page && room.phase !== 'closed') {
-      const n = Number.isInteger(b.n) ? b.n : 0;
+      const n = Number.isInteger(b.n) ? b.n : 0, latest = n > s.n;
       s.seen = t; s.gone = false;
       if (t - room.touched > 60e3) room.dirty = true;
       room.touched = t;
-      if (n > s.n) { // (a delayed poll says nothing about now)
+      if (latest) { // (a delayed poll says nothing about now)
         s.n = n; s.hidden = b.hidden === true; s.board = b.board === true;
         if (Number.isFinite(b.rtt)) s.rtt = clamp(Math.round(b.rtt), 0, 10e3);
         if (waiting(room) && b.ep === room.ep && typeof b.ready === 'boolean') s.ready = b.ready && s.board;
@@ -410,6 +443,7 @@ CREATE TABLE IF NOT EXISTS duel_results (
       }
       progress(room, i, b.p, page, t);
       const r = s.run;
+      if (latest && b.quit === room.round && r?.page === page && t >= room.goAt) quit(room, i, t); // (its page is here, and plays nothing: its leave was lost)
       if ((room.phase === 'run' || room.phase === 'done') && t >= room.goAt && r && r.began == null && r.page === page && (!r.over || r.auto)) {
         if (t > room.goAt + LATE_MS) { over(r, 'left', t, false); ended(room, t); save(room); } // (here, and not begun: too late now)
         else if (r.over) { over(r, null, null, false); if (room.phase === 'done') { unready(room); phase(room, 'run', t); } room.dirty = true; } // (back in time to begin)

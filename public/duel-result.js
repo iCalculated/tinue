@@ -18,12 +18,13 @@ export function resultView(K) {
   const off = new AbortController(), on = (el, k, f, o = {}) => el.addEventListener(k, f, { signal: off.signal, passive: true, ...o });
 
   // ---------- drawn ----------
-  // runs: [mine, theirs]; names: ['You', 'Ann']; ids; puzzles: what the cards are drawn from (rush-rules.js recordOf's, or { id }).
+  // runs: [mine, theirs]; names: ['You', 'Ann']; ids; puzzles: what the cards are drawn from (rush-rules.js recordOf's, or { id });
+  // wait: the other's run isn't known yet (nothing is said of their puzzles; their lane is empty, and says so).
   function update(x) {
-    const s = JSON.stringify([x.runs.map((r) => [r.marks, r.over, r.timing, r.never, r.score, r.errors, r.combo]), x.names, x.puzzles.map((p) => [p.id, p.tps, p.wrong, p.played])]);
+    const s = JSON.stringify([x.runs.map((r) => [r.marks, r.over, r.timing, r.never, r.score, r.errors, r.combo]), x.names, x.wait, x.puzzles.map((p) => [p.id, p.tps, p.wrong, p.played])]);
     if (s === sig) return;
     const act = document.activeElement, li = act?.closest?.('.rush-card'), bl = act?.closest?.('.duel-lane i'), was = hot, wasCard = card, more = act?.id === 'duel-pop-b';
-    sig = s; d = x; L = D.lanesOf(...x.runs);
+    sig = s; d = x; L = x.wait ? D.lanesSoFar(x.runs[0]) : D.lanesOf(...x.runs);
     quiet = true;
     drawLanes();
     drawCards();
@@ -38,7 +39,7 @@ export function resultView(K) {
   const block = (i) => els[+i.dataset.k][+i.dataset.i];
   function drawLanes() {
     const el = $('#duel-run'), lane = (k) => `<div class="duel-lh ${k ? 'them' : 'you'}"><span class="duel-name">${K.esc(d.names[k])}</span><span class="duel-read" id="duel-read-${k}">${D.countsOf(d.runs[k]).map(([a, b]) => (typeof a === 'number' ? `<span><b>${a}</b> ${b}</span>` : `<span>${a} <b>${b}</b></span>`)).join(' ')}</span></div>`
-      + (!L ? '' : `<div class="duel-lane ${k ? 'them' : 'you'}" id="duel-lane-${k}" role="toolbar" aria-orientation="horizontal" aria-label="${k ? K.esc(d.names[k]) + '’s run' : 'Your run'}">${L.lanes[k].blocks.map((b) =>
+      + (!L ? '' : `<div class="duel-lane ${k ? 'them' : 'you'}${d.wait && k ? ' wait' : ''}" id="duel-lane-${k}" role="toolbar" aria-orientation="horizontal" aria-label="${k ? K.esc(d.names[k]) + '’s run' : 'Your run'}">${d.wait && k ? '<span>Waiting…</span>' : ''}${L.lanes[k].blocks.map((b) =>
         `<i role="button" tabindex="-1" data-k="${k}" data-i="${b.i}" class="${b.ok ? 's' + D.shadeOf(b.combo) : 'x'}" aria-label="${K.esc(label(b.i))}"${pic(b.i) ? ' aria-haspopup="dialog"' : ''}></i>`).join('')}</div>`);
     if (!L) { el.innerHTML = `<div class="duel-lanes">${lane(0)}${lane(1)}</div>${d.ids.length ? '<p class="muted rush-small flush">No times</p>' : ''}`; els = [[], []]; return; }
     el.innerHTML = `<div class="duel-lanes" id="duel-lanes">${lane(0)}${lane(1)}
@@ -57,9 +58,9 @@ export function resultView(K) {
     els.forEach((list, k) => list.forEach((e, i) => { const o = boxes[k][i]; e.style.left = pc(o.x, W); e.style.width = pc(o.w - Math.min(1, o.w / 4), W); }));
   }
   // A player's row under a picture, and in the panel and the dialog (full: with the combo and the clock it left).
-  const ROW = { solved: ['good', '✓', 'solved'], missed: ['bad', '✗', 'missed'], unfinished: ['muted', '', 'unfinished'], none: ['muted', '', 'not reached'] };
+  const ROW = { solved: ['good', '✓', 'solved'], missed: ['bad', '✗', 'missed'], unfinished: ['muted', '', 'unfinished'], none: ['muted', '', 'not reached'], wait: ['muted', '', '…'] };
   function results(i) {
-    const r = d.runs.map((x, k) => D.rowOf(x, L?.lanes[k], i));
+    const r = d.runs.map((x, k) => (d.wait && k ? { k: 'wait' } : D.rowOf(x, L?.lanes[k], i)));
     if (!L) r.forEach((x, k) => { const t = k ? null : d.puzzles[i]; if (t?.ms != null && !t.nomove && (x.k === 'solved' || x.k === 'missed')) x.ms = t.ms; if (!k && x.k === 'none' && t?.unfinished) x.k = 'unfinished'; });
     return r;
   }
@@ -73,7 +74,7 @@ export function resultView(K) {
   }
   const rated = (i) => (d.puzzles[i]?.rating != null ? Math.round(d.puzzles[i].rating) : null), pic = (i) => d.puzzles[i]?.tps != null;
   // (a block's words: what the panel shows)
-  const label = (i) => `Puzzle ${i + 1}${rated(i) == null ? '' : `, rated ${rated(i)}`}. ` + results(i).map((x, k) => `${d.names[k]} ${ROW[x.k][2]}${x.ms != null ? ` ${K.sec(x.ms)}` : ''}${x.combo != null ? `, combo ${x.combo}, ${K.R.clockText(x.clock)} left` : ''}`).join('. ');
+  const label = (i) => `Puzzle ${i + 1}${rated(i) == null ? '' : `, rated ${rated(i)}`}. ` + results(i).map((x, k) => `${d.names[k]} ${x.k === 'wait' ? 'waiting' : ROW[x.k][2]}${x.ms != null ? ` ${K.sec(x.ms)}` : ''}${x.combo != null ? `, combo ${x.combo}, ${K.R.clockText(x.clock)} left` : ''}`).join('. ');
   const head = (i) => `<span class="duel-no" aria-hidden="true"><span>${i + 1}</span>${rated(i) == null ? '' : `<span>${rated(i)}</span>`}</span>`;
   const O = { look: 'duel-look', cards: 'duel-cards', tab: true,
     cls: (i) => ({ 1: 'good', 0: 'bad' })[d.runs[0].marks?.[i]] ?? 'muted',

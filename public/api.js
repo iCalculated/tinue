@@ -89,6 +89,10 @@ export const api = async (path, body, { quiet = false, noWait = quiet, timeout, 
   }
 };
 
+// A small JSON body sent as the page closes, as reportSlow's: text/plain, so no CORS preflight, and it survives the page (also
+// where fetch has no keepalive: Firefox before 133). True: the browser took it.
+export const beacon = (path, body) => { try { return !!navigator.sendBeacon?.(API + path, JSON.stringify(body)); } catch { return false; } };
+
 // Tell the server about requests that were slow from here, so its log shows what the network added. Besides the
 // timing: err (AbortError = our timeout fired, TypeError = the fetch failed at the network level, SyntaxError = an
 // answer that wasn't ours, e.g. a proxy's error page), the browser's view of the connection (online; conn where the

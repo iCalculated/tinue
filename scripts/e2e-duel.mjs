@@ -5,6 +5,8 @@
 //   full      create, copy the link, join, ready, countdown in step, the live strip, finish, result, rematch, back
 //   slow      one side 2 s each way and its wall clock 5 minutes off, reduced motion on the other: each gets a full clock
 //   leave     a player leaves in the countdown: back to waiting; another takes the seat; one closes mid-run; a reload mid-run
+//   close     page and API on two origins, as in production: the tab closed, killed, reopened, a second tab, frozen, the network
+//             gone in mid-poll; the provisional result and what it becomes
 //   nav       off the page and back: the Rush tab mid-run, Duel again after leaving the lobby, Start and then Duel, a hidden tab
 //   board     PTN Ninja never loads (the lobby), or stops answering mid-run (no Rematch until it is back)
 //   restart   the server is restarted mid-run
@@ -30,13 +32,13 @@ import { encodeLook, LEGACY } from '../public/ninja-look.js';
 
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const SHOTS = process.argv[2] || null, PORT0 = +(process.env.E2E_PORT || 9581);
-const PHASES = (process.env.E2E_PHASES || 'full,slow,leave,nav,board,restart,result,others,boxes').split(',');
+const PHASES = (process.env.E2E_PHASES || 'full,slow,leave,close,nav,board,restart,result,others,boxes').split(',');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tinue-e2e-duel-')));
 const SAMPLE = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/rush-sym-sample.json'), 'utf8'));
 const DB = path.join(tmp, 't.db'), S = testServer(tmp);
 let child = null, RUN_MS = 22e3;
-const boot = async (on = true) => { child = await S.boot(DB, on ? { TINUE_CONTEST: '1' } : {}); };
+const boot = async (on = true, more = {}) => { child = await S.boot(DB, on ? { TINUE_CONTEST: '1', ...more } : {}); };
 const watchdog = setTimeout(() => { console.error('timed out'); bye(2); }, +(process.env.E2E_LIMIT || 1800e3));
 const all = [];
 function bye(code) { for (const b of all) b.kill(); child?.kill(); setTimeout(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} process.exit(code); }, 500); }
@@ -48,7 +50,7 @@ await boot();
   d.close(); await boot(); }
 
 // ---------- a browser and its way in ----------
-async function browser(k, { slow = 0, skew = 0, calm = false, duel = true } = {}) {
+async function browser(k, { slow = 0, skew = 0, calm = false, duel = true, cross = false } = {}) {
   const b = { slow, duel, name: 'p' + k, reqs: [], errors: [] }, port = PORT0 + 2 * k, dt = port + 1;
   b.base = `http://127.0.0.1:${port}/`;
   const proxy = http.createServer(async (req, res) => {
@@ -63,6 +65,7 @@ async function browser(k, { slow = 0, skew = 0, calm = false, duel = true } = {}
       let buf = Buffer.concat(out);
       if (req.url.startsWith('/rush-rules.js')) buf = Buffer.from(buf.toString().replace('RUSH_MS = 180e3', `RUSH_MS = ${RUN_MS}`));
       if (req.url.startsWith('/config.js') && !b.duel) buf = Buffer.from(buf.toString().replace('TINUE_DUEL = true', 'TINUE_DUEL = false'));
+      if (req.url.startsWith('/config.js') && cross) buf = Buffer.from(buf.toString().replace("TINUE_API = ''", `TINUE_API = 'http://localhost:${b.apiPort}'`));
       if (b.rewrite && req.url === '/api/rush/duel') { const j = JSON.parse(buf); buf = Buffer.from(JSON.stringify(j.phase ? b.rewrite(j, JSON.parse(Buffer.concat(chunks))) : j)); }
       if (api && b.slow) await sleep(b.slow);
       const h = { ...r.headers, 'cache-control': 'no-store' }; delete h['content-length']; delete h['transfer-encoding']; delete h.etag;
@@ -71,6 +74,14 @@ async function browser(k, { slow = 0, skew = 0, calm = false, duel = true } = {}
     up.on('error', () => res.destroy()); up.end(Buffer.concat(chunks));
   });
   await new Promise((r) => proxy.listen(port, '127.0.0.1', r));
+  // (cross: the API as it is, on another site; b.api: what it was asked, as [method, op, content type])
+  if (cross) { b.api = []; b.apiPort = PORT0 + 20 + k; const gate = http.createServer(async (req, res) => {
+    const chunks = []; try { for await (const c of req) chunks.push(c); } catch {}
+    if (b.cut) return res.destroy(); if (b.stuck) { res.on('close', () => {}); return; }
+    let op = null; try { op = JSON.parse(Buffer.concat(chunks)).op; } catch {} b.api.push([req.method, op, (req.headers['content-type'] || '').split(';')[0], req.url]);
+    const up = http.request({ host: '127.0.0.1', port: S.PORT, method: req.method, path: req.url, headers: { ...req.headers, host: `localhost:${b.apiPort}` } }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+    up.on('error', () => res.destroy()); up.end(Buffer.concat(chunks));
+  }); await new Promise((r) => gate.listen(b.apiPort, 'localhost', r)); gate.unref(); }
   const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${dt}`, `--user-data-dir=${path.join(tmp, 'chrome' + k + Date.now())}`, '--no-first-run', '--no-default-browser-check', '--window-size=1280,800', '--mute-audio', ...STANDIN_ARGS, 'about:blank'], { stdio: 'ignore' });
   b.kill = () => { try { chrome.kill(); } catch {} proxy.closeAllConnections?.(); proxy.close(); };
   all.push(b);
@@ -95,7 +106,10 @@ async function browser(k, { slow = 0, skew = 0, calm = false, duel = true } = {}
     return { ws, cdp };
   };
   const c = await attach(target);
-  b.cdp = c.cdp;
+  b.cdp = c.cdp; b.target = target.id;
+  // another tab of this browser, driven from now on; { cdp, target } of the one before
+  b.tab = async () => { const was = { cdp: b.cdp, target: b.target }, t = await (await fetch(`http://127.0.0.1:${dt}/json/new?about:blank`, { method: 'PUT' })).json(); b.cdp = (await attach(t)).cdp; b.target = t.id; return was; };
+  b.closeTab = (id) => fetch(`http://127.0.0.1:${dt}/json/close/${id}`);
   b.ev = async (x) => { const r = await b.cdp('Runtime.evaluate', { expression: x, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error((r.exceptionDetails.exception?.description || r.exceptionDetails.text) + '\n' + x.slice(0, 200)); return r.result?.value; };
   b.until = async (x, what, ms = 25e3) => { const t = Date.now(); while (Date.now() - t < ms) { if (await b.ev(x).catch(() => false)) return; await sleep(40); } throw new Error(`timed out (${b.name}): ${what}; text: ${(await b.text().catch(() => '')).slice(0, 300)}; errors: ${JSON.stringify(b.errors.slice(-3))}`); };
   b.text = () => b.ev(`[...document.querySelectorAll('#view-rush > section')].filter((s) => !s.classList.contains('hidden')).map((s) => s.innerText).join('|')`);
@@ -242,6 +256,40 @@ await step('leave', 'a leave in the countdown, a close mid-run, a reload mid-run
   RUN_MS = 22e3;
 });
 
+if (PHASES.includes('close')) {
+  const X = await browser(8, { cross: true }), Y = await browser(9, { cross: true });
+  await S.stop(child); await boot(true, { TINUE_ORIGINS: [X, Y].map((b) => b.base.slice(0, -1)).join() });
+  const play = async (ms = 45e3) => { RUN_MS = ms; await pair(X, Y); await ready2(X, Y); await begun(X); await begun(Y); await solve(X, 0); await sleep(1300); X.api.length = Y.api.length = 0; return codeOf(X); };
+  const reopen = async (code) => { const was = await X.tab(); await X.goto('#/rush/' + code); return was; };
+  const yLeft = (ms) => Y.until(`document.querySelector('#duel-bar').innerText.includes('Left')`, 'left', ms);
+  const whole = async (b) => { await b.until(`document.querySelectorAll('.duel-lane i').length >= 1 && !document.querySelector('.duel-lane.wait')`, 'both lanes', 15e3); assert.doesNotMatch(await b.text(), /lost connection|may change|Waiting|No times/); };
+  await step('close', 'a tab closed mid-run says so (cross-origin, its beacon too); the link opened again: both get the whole result, bars and all', async () => {
+    const code = await play(), id = X.target; await X.tab(); await X.closeTab(id); await yLeft(4000); const l = X.api.filter((x) => x[1] === 'leave'); console.log('   leave arrived as', JSON.stringify(l.map((x) => x[2]))); assert.ok(l.length);
+    await X.goto('#/rush/' + code); await X.has('You left'); await ended(Y, 90e3); await whole(X); await whole(Y); assert.ok(await X.ev(`document.querySelectorAll('#duel-lane-0 i').length`) === 1); await Y.has('Left'); await sleep(300); await X.shots3('left-final');
+  });
+  await step('close', 'a page killed without a word (a crash: no pagehide), and the link opened again at once: known by its lock, not by 20 s of silence', async () => {
+    const code = await play(), id = X.target; X.cdp('Page.crash').catch(() => {}); await sleep(1200); assert.equal(X.api.filter((x) => x[1] === 'leave').length, 0, 'no leave'); const t = Date.now();
+    await reopen(code); await X.has('You left', 6000); await yLeft(3000); console.log(`   known ${((Date.now() - t) / 1000).toFixed(1)} s after it was opened`); assert.ok(Date.now() - t < 9000); await ended(Y, 90e3); await whole(X); await whole(Y); await X.closeTab(id);
+  });
+  await step('close', 'a second tab of a player in a run kills nothing, though the first is then a hidden one; that one ends with its whole result', async () => {
+    const code = await play(50e3), one = await reopen(code), two = X.target; await X.has('Open in another tab'); await X.cdp('Page.bringToFront'); await sleep(35e3); assert.match(await X.text(), /Open in another tab/); assert.doesNotMatch(await bar(Y), /Left/);
+    X.cdp = one.cdp; X.target = one.target; assert.equal(await X.ev('document.hidden'), true); await ended(X, 25e3); await X.cdp('Page.bringToFront'); await X.closeTab(two); await ended(Y, 90e3); await whole(X); await whole(Y); assert.doesNotMatch(await X.text(), /Left|You left/);
+  });
+  await step('close', 'frozen for 25 s, then the network gone in mid-poll: the page goes on by itself, to a whole result', async () => {
+    await play(70e3); await X.cdp('Page.setWebLifecycleState', { state: 'frozen' }); await yLeft(30e3); await X.cdp('Page.setWebLifecycleState', { state: 'active' }); await Y.until(`!document.querySelector('#duel-bar').innerText.includes('Left')`, 'back', 8000);
+    X.stuck = true; await sleep(12e3); X.stuck = false; X.cut = true; await sleep(3000); X.cut = false; await solve(X, 1); await Y.until(`/2\\s*✓/.test(document.querySelector('#duel-bar').innerText)`, 'live again', 15e3);
+    await X.cdp('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }); await sleep(8000); await X.cdp('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await ended(X, 120e3); await ended(Y, 120e3); await whole(X); await whole(Y); assert.doesNotMatch(await X.text(), /Left/);
+    { const id = X.target; await X.tab(); await X.closeTab(id); } // (a page once frozen this way takes no clicks from here)
+  });
+  await step('close', 'the other lost: one\'s own lane, cards and counts, the other\'s waiting; then the whole result in its place', async () => {
+    await play(25e3); await solve(Y, 0); await X.ev('1'); await sleep(1200); X.cut = true; await solve(X, 1); await ended(Y, 60e3); await Y.has('Score may change', 40e3); assert.ok(await X.ev('!document.hidden'));
+    const t = await Y.text(); assert.match(t, /Waiting…/); assert.doesNotMatch(t, /not reached|You lost connection|No times/); assert.deepEqual(await Y.ev(`[document.querySelectorAll('#duel-lane-0 i').length, document.querySelectorAll('#duel-lane-1 i').length, document.querySelectorAll('#duel-cards .rush-card').length, document.querySelectorAll('#duel-cards .rush-pic .tb').length]`), [1, 0, 1, 1]);
+    await sleep(300); await Y.shots3('provisional'); await Y.ev(`window.__h = document.querySelector('#duel-h'), 1`); X.cut = false; await whole(Y); assert.ok(await Y.ev(`window.__h === document.querySelector('#duel-h') && document.querySelectorAll('#duel-lane-1 i').length === 2`), 'in place'); await sleep(300); await Y.shots3('after-provisional');
+  });
+  RUN_MS = 22e3; for (const b of [X, Y]) b.kill(); await S.stop(child); await boot();
+}
+
 await step('nav', 'off the page and back: the run goes on at the Rush tab, Duel again is the same room, Start then Duel is the duel, a hidden tab keeps nothing of solo', async () => {
   RUN_MS = 40e3; await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(A, 0); const code = await codeOf(A);
   await A.click('a[href="#/rush"]'); await sleep(800); assert.equal(await codeOf(A), code); assert.ok(await A.ev(`!document.querySelector('#rush-run').classList.contains('hidden') && !document.querySelector('#duel-bar').classList.contains('hidden')`)); await solve(A, 1);
@@ -271,7 +319,7 @@ await step('restart', 'a restart of the server mid-run, and a cut connection: th
   // the other is cut off, the result meanwhile is provisional, and the run still counts
   RUN_MS = 60e3; await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(A, 0); await solve(B2, 0, true); await solve(B2, 1, true); await solve(B2, 2, true); B2.cut = false; await sleep(1200); A.cut = true; await ended(B2, 90e3);
   if (await B2.ev(`!document.querySelector('#duel-rematch')`)) await B2.until(`!!document.querySelector('#duel-rematch')`, 'provisional', 30e3);
-  await B2.has('lost connection. Score may change.', 30e3); assert.ok(!/Puzzles/.test(await B2.text())); await B2.shot('14-provisional-1280'); A.cut = false; await A.has('You won', 60e3); await B2.has('You lost', 30e3); await B2.has('Puzzles'); RUN_MS = 30e3;
+  await B2.has('lost connection. Score may change.', 30e3); await B2.has('Waiting…'); await B2.shot('14-provisional-1280'); A.cut = false; await A.has('You won', 60e3); await B2.has('You lost', 30e3); await B2.has('Puzzles'); RUN_MS = 30e3;
   // the end out of reach: the result waits here and is sent when it can be
   await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(A, 0); await sleep(1500); A.cut = true; await ended(A, 60e3); await A.has('No connection', 15e3);
   assert.equal(await A.ev(`JSON.parse(localStorage.getItem('tinue.duelQueue')).length`), 1); A.cut = false; await A.has('You won', 30e3); await A.until(`localStorage.getItem('tinue.duelQueue') == null`, 'sent', 25e3);

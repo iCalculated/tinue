@@ -115,6 +115,11 @@ export function lanesOf(a, b) {
   const l = [laneOf(a), laneOf(b)];
   return l.every(Boolean) && l.some((x) => x.blocks.length) ? { lanes: l, end: Math.max(1000, ...l.map((x) => x.end)) } : null;
 }
+// The first player's alone, the other's lane empty (not known yet).
+export function lanesSoFar(a) {
+  const l = laneOf(a) ?? { start: 0, end: 0, over: a.over, timed: false, blocks: [] };
+  return { lanes: [l, { start: 0, end: 0, over: null, timed: false, blocks: [] }], end: l.end > 1000 ? l.end : RUSH_MS };
+}
 // A combo's shade: 0 to 4, a step at each of the bonuses (5, 12, 20, 30), so it means the same in every duel.
 export const SHADES = [5, 12, 20, 30];
 export const shadeOf = (combo) => SHADES.filter((a) => combo >= a).length;

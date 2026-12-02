@@ -7,7 +7,7 @@
 // app.js calls enter() when the page is shown and leave() when another page is.
 import { buildPTN } from './board-kit.js';
 import { SAYS, onNinjaTheme } from './ninja.js';
-import { api, store, token, guestId } from './api.js';
+import { api, beacon, store, token, guestId } from './api.js';
 import { confirmOn, takesHeldKey } from './settings.js';
 import * as R from './rush-rules.js';
 import { picture, pictureHTML } from './rush-look.js';
@@ -322,7 +322,7 @@ const abandonedBody = (s) => {
   return b && { ...b, run: s.token, pages: s.pages, ...(s.who ? {} : { guest: { gid: guestId() } }) };
 };
 function abandon(s, keepalive = false) {
-  if (s?.duel) { if (!s.ended && !s.gone) s.duel.left(s); return; } // (a duel's, told to its room)
+  if (s?.duel) { if (!s.ended && !s.gone) s.duel.left(s, keepalive); return; } // (a duel's, told to its room)
   if (!s || s.ended || s.gone || !R.canAbandon(s.run, s.cur)) return;
   const body = abandonedBody(s);
   if (!body) return; // (a Rush timed out before finishing a puzzle: nothing to send)
@@ -438,7 +438,7 @@ function openRun(mode, keep = false) {
 }
 
 // ---------- duels: what duel.js gets of this page ----------
-const duelKit = { $, esc, R, api, store, gid: guestId, section, SAYS, flash, say,
+const duelKit = { $, esc, R, api, beacon, store, gid: guestId, section, SAYS, flash, say,
   token: () => token,
   base: () => base,
   frameReady: () => board.frameReady(),
@@ -467,8 +467,9 @@ const duelKit = { $, esc, R, api, store, gid: guestId, section, SAYS, flash, say
   result: (s) => ({ ...R.resultBody(s.run, +window.TINUE_BUILD || 0, envOf(s)), playedAt: R.playedAtOf(s.run.endedAt, performance.now(), Date.now()) }),
   // The clock had run out already when the page was left: the run as it ended.
   timedOut(s) { if (!R.expired(s.run, performance.now())) return false; R.closeOpen(s.run, s.cur); return true; },
+  tick: () => tick(),
   // The board goes back; nothing of a run is left here.
-  end() { if (st?.duel) { clearInterval(st.timer); st = null; dropHeld(); } board.ui({ disableBoard: true }); board.giveBack(); },
+  end() { if (st?.duel) { sound.dropLater(); if (st.cur?.adj) stopAdj(st.cur, 'left'); clearInterval(st.timer); st = null; dropHeld(); } board.ui({ disableBoard: true }); board.giveBack(); },
   home() { if (location.hash === '#/rush') renderStart(); else location.hash = '#/rush'; },
   // the end screen's cards and their dialog, for the duel's result (o: cardHTML, lookBack)
   card: cardHTML, lookBack, pic: picHTML, paintTheme, sec: (ms) => sec(ms),

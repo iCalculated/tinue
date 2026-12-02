@@ -27,11 +27,13 @@ if (!isMainThread && W?.duel) {
   globalThis.window = { addEventListener: (k, f) => { listen.win[k] = f; }, scrollTo() {} };
   globalThis.location = { origin: 'http://x' };
   const ss = {}; globalThis.sessionStorage = { getItem: (k) => ss[k] ?? null, setItem: (k, v) => { ss[k] = v; } };
-  Object.defineProperty(globalThis, 'navigator', { value: { onLine: true }, configurable: true });
+  // the browser's locks, as the test says them: taken is the names other pages hold; held is this page's
+  const taken = new Set(), held = new Set(); const locks = { async request(name, o, f) { if (typeof o === 'function') { f = o; o = {}; } if (o.ifAvailable) return f(taken.has(name) || held.has(name) ? null : {}); held.add(name); try { return await f({}); } finally { held.delete(name); } } };
+  Object.defineProperty(globalThis, 'navigator', { value: { onLine: true, ...(W.locks === false ? {} : { locks }) }, configurable: true });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), store = {};
   const net = { up: W.up || 0, down: W.down || 0, cut: false, dropLeave: false }, board = { up: W.board !== false };
-  let s = null, asks = [], cardsDrawn = 0, refreshed = 0, section = null, run = null, last = [], hooks = null, began = null, counting = false, retries = 0, given = null;
-  const K = { $, R, esc: (x) => x, token: () => null, gid: () => W.gid, section: (x) => { section = x; }, SAYS: { stopped: 'STOPPED', load: 'LOAD' }, flash() {}, say() {}, base: () => '/beta/', home() {},
+  let s = null, beacons = [], stalls = 0, asks = [], cardsDrawn = 0, refreshed = 0, section = null, run = null, last = [], hooks = null, began = null, counting = false, retries = 0, given = null;
+  const K = { $, R, esc: (x) => x, token: () => null, gid: () => W.gid, section: (x) => { section = x; }, beacon: (path, b) => { beacons.push(b); if (!net.cut) fetch(W.base + path, { method: 'POST', headers: { 'content-type': 'text/plain;charset=UTF-8' }, body: JSON.stringify(b) }).catch(() => {}); return true; }, SAYS: { stopped: 'STOPPED', load: 'LOAD' }, flash() {}, say() {}, base: () => '/beta/', home() {},
     frameReady: async () => board.up, frameUp: () => board.up, retry() { retries++; }, borrowed: () => true, showRun: async () => { counting = true; },
     card: (rec, i, o) => (last = rec.puzzles) && `[${i + 1} ${rec.puzzles[i].tps ? 'picture' : 'no picture'} ${rec.puzzles[i].played ?? rec.puzzles[i].wrong ?? ''} ${o.res(i)} | ${o.extra(i)}]`, lookBack: () => { cardsDrawn++; return Object.assign(() => {}, { refresh() { refreshed++; } }); },
     pic: () => 'picture', paintTheme() {}, sec: (ms) => (ms / 1000).toFixed(1) + 's',
@@ -42,6 +44,7 @@ if (!isMainThread && W?.duel) {
       if (net.cut || (net.dropLeave && body.op === 'leave')) { await sleep(20); throw new TypeError('network'); }
       if (body.pics) asks.push(body.pics);
       if (W.old) delete body.timing, delete body.p?.timing, delete body.pics; // (a page from before)
+      if (net.stall && body.op === 'poll') { stalls++; await sleep(8000); throw new TypeError('AbortError'); } // (a request that never settles, until its timeout)
       await sleep(net.up);
       const r = await (await fetch(W.base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
       await sleep(net.down);
@@ -62,6 +65,7 @@ if (!isMainThread && W?.duel) {
     solve: async (n) => { for (let i = 0; i < n; i++) { if (i) await sleep(300); const p = given[run.run.results.length]; R.correct(run.run, 1); R.finish(run.run, { id: p.id, rating: p.rating, solved: true, ms: 1000, mv: [], sym: 0, clock: R.timeLeft(run.run, performance.now()), combo: run.run.combo }); hooks.progress(run); } },
     end: () => { R.end(run.run, performance.now()); run.ended = true; hooks.ended(run); },
     miss: () => { const p = given[run.run.results.length]; R.wrong(run.run, performance.now()); R.finish(run.run, { id: p.id, rating: p.rating, solved: false, ms: 1000, mv: [], sym: 0, wrong: 'a1', at: [], clock: R.timeLeft(run.run, performance.now()), combo: 0 }); hooks.progress(run); },
+    taken: (l, on) => { for (const n of l) on ? taken.add(n) : taken.delete(n); }, locks: () => ({ held: [...held], kept: store.duelPage ?? null }), keep: (x) => { store.duelPage = x; }, close: () => { hooks?.left(run, true); net.cut = true; D.leave(); }, beacons: () => beacons, queue: () => store.duelQueue ?? null,
     tab: () => Object.values(ss), forget: () => { delete ss['tinue.duelRun']; }, rewriteRec: (x) => { ss['tinue.duelRun'] = JSON.stringify({ ...JSON.parse(ss['tinue.duelRun']), ...x }); },
     boardDies: () => { const x = run; board.up = false; x.boardDown = true; hooks.left(x); R.end(x.run, performance.now()); x.ended = true; hooks.ended(x); },
     state: () => ({ s, section, began, counting, retries, playing: D.playingNow?.(), running: !!run, screen: tags(page.replace(/<h1[^>]*id="duel-h".*?<\/h1>/, $('#duel-h').textContent) + ['notes', 'vs', 'run', 'cards'].map((k) => $('#duel-' + k).innerHTML).join(' ')), drawn: drawn.n, asks, refreshed, puzzles: last, vs: $('#duel-vs').innerHTML, lanes: $('#duel-run').innerHTML, read: $('#duel-run').innerHTML.split('class="duel-read"').slice(1).map((x) => tags('<i ' + x.split('</div>')[0])), cards: tags($('#duel-cards').innerHTML), html: $('#rush-duel').innerHTML, wait: $('#duel-wait').textContent, ready: $('#duel-ready').textContent, rematch: { text: $('#duel-rematch').textContent, disabled: $('#duel-rematch').disabled }, boardLine: tags($('#duel-board').innerHTML), live: tags($('#duel-live').innerHTML) }),

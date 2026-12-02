@@ -342,10 +342,60 @@ await test('a leave before go on the server\'s clock doesn\'t wipe a run that ha
 await test('a result with a player only lost is provisional: no marks or puzzles for either, until their clock must be out; seen then, it is final', async () => {
   const w = room(), [a, b] = await lobby(w), [set] = await go(a, b); await a.prog(''); await b.prog(''); T += 9000; await a.prog('11', { left: 120e3 }); await b.prog('1011', { end: true }); T += 21e3; await b.poll();
   assert.deepEqual([b.s.phase, b.s.prov, b.s.ids, b.you().run.marks, b.me().run.combo], ['done', true, undefined, undefined, undefined]);
-  await a.join(); none(a.last.body, set[2].id, 'marks', 'ids', '1011'); assert.equal(a.s.prov, true);
+  assert.deepEqual(b.s.own, { combo: 3, marks: '1011', ids: set.slice(0, 4).map((p) => p.id) }); none(b.last.body, JSON.stringify(set[4].id));
+  await a.join(); none(a.last.body, JSON.stringify(set[2].id), '"1011"'); assert.deepEqual([a.s.prov, a.s.ids, a.me().run.marks, a.you().run.marks, a.s.own], [true, undefined, undefined, undefined, { combo: 2, marks: '11', ids: set.slice(0, 2).map((p) => p.id) }]);
+  await a.op('join', { pics: 1 }); await b.poll({ pics: 1 }); assert.deepEqual(b.last.body.pics.map((p) => p.id), set.slice(0, 4).map((p) => p.id), 'their own puzzles\' pictures only');
   await a.prog('111', { left: 90e3 }); assert.deepEqual([a.s.phase, a.me().run.over], ['run', null]);
   T += 25e3; await b.poll(); assert.equal(b.s.prov, true); T += 100e3; await b.poll(); assert.equal(b.s.prov, true); T += 30e3; await b.poll(); assert.deepEqual([b.s.prov, b.you().run.marks], [undefined, '111']);
   await a.join(); assert.equal(a.you().run.marks, '1011'); await a.prog('11111'); assert.deepEqual([a.s.phase, a.me().run.score], ['done', 3], 'it has seen the puzzles: final');
+});
+
+// Sasha's duel: the tab closed mid-run at go+50 s without a word, the other player's run finished, the link opened again.
+await test('a run whose page is gone is final as soon as it is known: another page has the seat, or says its lock is free, or the page itself says it plays nothing; then both see the whole result', async () => {
+  const played = async (w) => { const [a, b] = await lobby(w), [set] = await go(a, b); await a.prog('', { timing: timing('') }); await b.prog(''); T += 49.7e3; await a.prog('111', { left: 130e3, timing: timing('111', { secs: 10 }) }); await b.prog('11', { timing: timing('11') }); return [a, b, set]; };
+  const back = (w, a) => { const p = w.player('a'); p.code = a.code; p.page = 'afresh000'; return p; };
+  { // after the round (go+125), as it happened: by the link alone (no seat token), at once, for both
+    const w = room(), [a, b, set] = await played(w); T += 21e3; await b.prog('11', { timing: timing('11') }); T += 54e3; await b.prog('1101', { end: true, timing: timing('1101', { secs: 5, e: 125e3 }) }); assert.equal(b.s.prov, true); none(b.last.body, '"111"');
+    const c = back(w, a); await c.join(); assert.deepEqual([c.s.phase, c.s.prov, c.me().run.over, c.me().run.marks, c.you().run.marks, c.s.ids], ['done', undefined, 'left', '111', '1101', set.slice(0, 4).map((p) => p.id)]);
+    await b.poll(); assert.deepEqual([b.s.prov, b.you().run.marks, b.you().run.over], [undefined, '111', 'left']);
+    // its lane: the part played, to when it was last heard of
+    assert.deepEqual(c.me().run.timing, { ...timing('111', { secs: 10 }), e: 49700 }); const L = D.lanesOf(c.me().run, c.you().run); assert.deepEqual([L.lanes[0].blocks.length, L.lanes[0].end, D.rowOf(c.me().run, L.lanes[0], 3).k, D.rowOf(c.me().run, L.lanes[0], 5).k], [3, 49700, 'unfinished', 'none']);
+    // the old page comes back (unfrozen): told, nothing of it counts, its result is kept, and the two don't fight over the seat
+    T += 100; await a.prog('11111', { end: true }); assert.deepEqual([a.s.elsewhere, a.s.out, a.me().run.score], [true, true, 3]); assert.equal((await a.result(body(set, '11111'))).code, 200); await b.poll(); assert.deepEqual([b.you().run.over, b.you().run.score, b.you().run.marks], ['left', 3, '111']);
+    assert.deepEqual({ ...w.db.prepare("SELECT score, over, marks FROM duel_results WHERE player LIKE 'ga%'").get() }, { score: 5, over: 'left', marks: '11111' });
+    for (let i = 0; i < 30; i++) { T += 2000; await c.poll(); await a.prog('11111', { end: true }); assert.deepEqual([c.s.elsewhere, a.s.elsewhere], [undefined, true]); }
+    await a.leave(); await b.poll(); assert.equal(b.you().here, 'on', 'the old page\'s leave is nothing to the seat'); await c.poll({ ready: true }); await b.poll({ ready: true }); await c.poll(); assert.equal(c.s.phase, 'load', 'a rematch');
+  }
+  { // while the other still plays; by a poll with the seat's token too (a page that was "elsewhere" all along)
+    const w = room(), [a, b] = await played(w), c = back(w, a); c.seat = a.seat; await c.poll(); assert.deepEqual([c.s.elsewhere, c.me().run.over], [true, null], 'another tab kills nothing'); await c.join(); assert.deepEqual([c.s.elsewhere, c.me().run.over], [true, null]);
+    await a.prog('1111', { left: 120e3 }); assert.equal(a.me().run.score, 4); for (let i = 0; i < 5; i++) { T += 5000; await b.prog('11'); await c.poll(); } assert.deepEqual([c.s.elsewhere, c.me().run.over, c.s.out], [undefined, 'left', undefined]); none(c.last.body, '"11"', 'ids');
+    await a.prog('11111'); assert.deepEqual([a.s.out, a.s.elsewhere, a.me().run.score], [true, true, 4], 'no way back into a run after that'); await b.prog('11', { end: true }); await c.poll(); assert.deepEqual([c.s.prov, c.you().run.marks], [undefined, '11']);
+  }
+  { // within the 20 s, its lock free: at once; only for the run's own page, only with the seat
+    const w = room(), [a, b] = await played(w), c = back(w, a); for (const dead of ['someoneelse', 'afresh000', 5, null, {}]) { await c.op('join', { dead }); assert.deepEqual([c.me().run.over, c.s.elsewhere], [null, true], String(dead)); }
+    const x = w.player('c'); x.code = a.code; assert.equal((await x.op('join', { dead: a.page })).body.error, 'full'); await b.poll({ dead: a.page }); await b.op('poll', { dead: a.page, page: 'bfresh000' }); await a.prog('111'); assert.equal(a.me().run.over, null);
+    await c.op('join', { dead: a.page }); assert.deepEqual([c.me().run.over, c.s.elsewhere, c.me().run.score], ['left', undefined, 3]); await b.prog('11'); assert.equal(b.you().run.over, 'left'); await a.prog('1111'); assert.deepEqual([a.s.out, a.me().run.score], [true, 3]);
+    const w2 = room(), [d] = await played(w2), e = back(w2, d); e.seat = d.seat; await e.poll(); await e.poll({ dead: d.page }); assert.deepEqual([e.me().run.over, e.s.elsewhere], ['left', undefined], 'by a poll');
+    const w3 = room(), [f, g] = await played(w3), h = back(w3, f); await f.prog('1111', { end: true }); await h.op('join', { dead: f.page }); assert.equal(h.me().run.over, 'done', 'a finished run stays one'); void g;
+  }
+  { // before go: as its leave would have: the other waits, the fresh page takes a seat
+    const w = room(), [a, b] = await lobby(w); await go(a, b); T -= 3000; const c = back(w, a); await c.op('join', { dead: a.page }); assert.deepEqual([c.s.phase, c.s.seats.every(Boolean), c.s.elsewhere], ['lobby', true, undefined]); await b.poll(); assert.equal(b.s.phase, 'lobby');
+    const w2 = room(), [d, e] = await lobby(w2); await d.poll({ ready: true }); await e.poll({ ready: true }); await d.poll(); assert.equal(d.s.phase, 'load'); const f = back(w2, d); f.seat = d.seat; assert.equal((await f.poll({ dead: d.page })).body.error, 'seat'); await f.join(); assert.equal(f.s.phase, 'lobby');
+  }
+  { // the same page, opened again in the same tab, its leave lost: it says so; a late one of those says nothing
+    const w = room(), [a, b] = await played(w); const n = a.n; await a.poll({ quit: 2 }); await a.op('poll', { n, quit: 1 }); assert.equal(a.me().run.over, null); await a.poll({ quit: 1 }); assert.deepEqual([a.me().run.over, a.s.out], ['left', true]); await b.prog('11', { end: true }); assert.deepEqual([b.s.prov, b.you().run.marks], [undefined, '111']);
+  }
+  { // a run of nothing yet; a leave for an earlier round; a leave as a beacon sends it: whoever's cookie it carries
+    const w = room(), [a, b] = await lobby(w); await go(a, b); await b.prog(''); T += 22e3; await b.prog('1'); const c = back(w, a); await c.join(); assert.deepEqual([c.me().run.over, c.me().run.never], ['left', true]); await c.poll(); assert.equal(c.me().run.over, 'left');
+    const w2 = room(), [d, e] = await played(w2); await d.leave({ p: { round: 7, began: true, marks: '1' } }); await e.prog('11'); assert.equal(e.you().run.over, null);
+    w2.db.prepare("INSERT INTO users (id, name, token_hash, created_at) VALUES (77, 'Zed', 'h', 1)").run(); d.opt.user = { id: 77, name: 'Zed' }; assert.equal((await d.leave({ p: { round: 1, began: true, marks: '1111', left: 5e3 } })).code, 200); await e.prog('11'); assert.deepEqual([e.you().run.over, e.you().run.score, e.you().name], ['left', 4, null]);
+  }
+  { // its leave, when the round is over without it: what it says counts, and it is final
+    const w = room(), [a, b] = await played(w); T += 21e3; await b.prog('11', { end: true }); assert.equal(b.s.prov, true); await a.leave({ p: { round: 1, began: true, marks: '1111', left: 100e3 } }); await b.poll(); assert.deepEqual([b.s.prov, b.s.phase, b.you().run.marks, b.you().here], [undefined, 'done', '1111', 'gone']);
+  }
+  { // frozen for 40 s, the same page: it was only quiet, and the result is whole
+    const w = room(), [a, b] = await played(w); T += 40e3; await b.prog('11'); assert.equal(b.you().run.over, 'left'); await a.prog('1111', { left: 90e3 }); assert.deepEqual([a.me().run.over, a.s.out], [null, undefined]); await b.prog('11', { end: true }); await a.prog('1111', { end: true }); assert.deepEqual([a.s.phase, a.s.prov, a.me().run.over], ['done', undefined, 'done']);
+  }
 });
 
 await test('a clock shown is never past what bonuses allow; a result is shown only as fast as it can be (stored and flagged all the same); one posted after a leave is not written over', async () => {
@@ -373,8 +423,8 @@ await test('timing: held back exactly as the marks are; only its own, only as lo
   w2.db.exec('DELETE FROM duel_sets'); const A = w2.player('a'); Object.assign(A, { code: a.code, seat: a.seat, n: a.n, s: a.s }); await A.poll({ pics: 1 }); assert.deepEqual(A.s.pics, []);
   // a player who left: the leave carries it; lost for good: what it last said, and only once it can't go on
   const w3 = room(), [c, d] = await lobby(w3); await go(c, d); await c.prog(''); await d.prog(''); T += 9000; await c.leave({ p: { round: 1, began: true, marks: '11', left: 9, timing: timing('11', { e: 8000 }) } }); await d.prog('1', { end: true, timing: timing('1', { e: 8500 }) }); assert.deepEqual(d.you().run.timing, timing('11', { e: 8000 }));
-  const w4 = room(), [e, f] = await lobby(w4); await go(e, f); await e.prog(''); await f.prog(''); T += 9000; await e.prog('11', { left: 120e3, timing: timing('11') }); await f.prog('1', { end: true, timing: timing('1', { e: 8500 }) }); T += 21e3; await f.poll({ pics: 1 }); assert.equal(f.s.prov, true); none(f.last.body, 'timing', 'pics');
-  T += 200e3; await f.poll({ pics: 1 }); assert.deepEqual([f.s.prov, f.you().run.timing, f.s.pics?.length], [undefined, timing('11'), 2]);
+  const w4 = room(), [e, f] = await lobby(w4); await go(e, f); await e.prog(''); await f.prog(''); T += 9000; await e.prog('11', { left: 120e3, timing: timing('11') }); await f.prog('1', { end: true, timing: timing('1', { e: 8500 }) }); T += 21e3; await f.poll({ pics: 1 }); assert.equal(f.s.prov, true); none(f.s.seats, 'timing'); assert.deepEqual([f.s.own.timing, f.s.pics.map((p) => p.id)], [timing('1', { e: 8500 }), f.s.own.ids]); assert.equal(f.s.own.ids.length, 1);
+  T += 200e3; await f.poll({ pics: 1 }); assert.deepEqual([f.s.prov, f.you().run.timing, f.s.pics?.length], [undefined, timing('11', { e: 9000 }), 2]);
   // marks told without it (an old page, a lost poll): none, rather than another's
   const w5 = room(), [g, h] = await lobby(w5), [s5] = await go(g, h); await g.prog(''); await h.prog(''); T += 9000; await g.prog('11', { timing: timing('11') }); await g.prog('111', { end: true }); await h.prog('1', { end: true, timing: timing('1', { e: 8000 }) }); assert.deepEqual([h.you().run.timing, h.me().run.timing], [undefined, timing('1', { e: 8000 })]);
   T += 200e3; assert.equal((await g.result(body(s5, '1111', { timing: timing('1111', { e: 9000 }) }))).code, 200); await h.poll(); assert.deepEqual(h.you().run.timing, timing('1111', { e: 9000 })); assert.equal(w5.db.prepare('SELECT flags FROM duel_results WHERE seat = 0').get().flags, null);
@@ -573,6 +623,35 @@ await test('two pages, public/duel.js itself: back to the duel in the same tab, 
     ]);
   } finally { for (const c of all) await c.stop(); await S.stop(child); }
 });
+await test('a tab closed mid-run and the link opened again: the fresh page knows by the lock, both get the whole result; another tab kills nothing; the old page coming back is told once; a stalled poll', async () => {
+  const child = await S.boot(DB, { TINUE_CONTEST: '1' }), all = [], sleep = (ms) => new Promise((r) => setTimeout(r, ms)); let g = 0xb00;
+  const mk = (o = {}) => { const c = duelClient({ base: S.base, gid: (++g).toString(16).padStart(32, '0'), ...o }); all.push(c); return c; };
+  const until = async (f, what, ms = 25e3) => { const t = Date.now(); let last; while (Date.now() - t < ms) { if (await f().catch((e) => { last = e; return false; })) return; await sleep(60); } throw new Error('timed out: ' + what + (last ? '\n' + last.stack : '')); };
+  const begun = async () => { const ga = (0x2b00 + ++g).toString(16).padStart(32, '0'), a = mk({ gid: ga }), b = mk(), code = await a.create(); await b.open(code); await until(async () => [await a.state(), await b.state()].every((z) => z.s?.phase === 'lobby' && z.s.seats.every((s) => s?.board)), 'the lobby'); await a.ready(); await b.ready(); await until(async () => (await a.state()).began && (await b.state()).began, 'go', 20e3); await sleep(1500); await a.solve(2); await b.solve(1); await sleep(1500); return [a, b, code, () => mk({ gid: ga })]; };
+  try {
+    await Promise.all([
+      (async () => { // the tab destroyed, no leave: the lock is free, so the room is told at once
+        const [a, b, code, again] = await begun(), k = await a.locks(); assert.deepEqual(k.held, ['tinue.duel.' + k.kept.page]); assert.equal(k.kept.code, code); await a.stop();
+        const c = again(); await c.keep(k.kept); const t = Date.now(); await c.open(code); await until(async () => /You left/.test((await c.state()).screen), 'You left', 3000); assert.ok(Date.now() - t < 3000); await b.end();
+        await until(async () => /duel-lane-1/.test((await c.state()).lanes) && /duel-lane-1/.test((await b.state()).lanes), 'lanes', 4000); for (const x of [await c.state(), await b.state()]) { assert.doesNotMatch(x.screen, /Waiting|lost connection|may change/); assert.equal((x.lanes.match(/data-i=/g) || []).length, 3); }
+      })(),
+      (async () => { // another tab of the same player: the lock is taken; nothing happens to the run; then the first one is closed
+        const [a, b, code, again] = await begun(), k = await a.locks(), c = again(); await c.taken(k.held, true); await c.keep(k.kept); await c.open(code); await sleep(3500); assert.match((await c.state()).screen, /Open in another tab/); assert.equal((await b.state()).s.seats[0].run.over, null); await a.solve(1); await a.stop(); await c.taken(k.held, false); await until(async () => /You left/.test((await c.state()).screen), 'told', 4000); await b.stop();
+      })(),
+      (async () => { // no locks: after the 20 s; the old page (asleep, not gone) says it is open elsewhere, stops, and stays so
+        const [a, b, code, again] = await begun(); await a.net({ cut: true }); await sleep(2000); const c = again(); await c.open(code); await until(async () => /Open in another tab/.test((await c.state()).screen), 'elsewhere', 4000); await until(async () => /You left/.test((await c.state()).screen), 'left', 26e3); await b.end(); await until(async () => /duel-lane-1/.test((await c.state()).lanes), 'final', 4000);
+        await a.solve(1); await a.net({ cut: false }); await until(async () => /Open in another tab/.test((await a.state()).screen), 'told', 8000); const x = await a.state(); assert.deepEqual([x.running, x.playing], [false, false]); await sleep(5000); assert.equal((await a.state()).drawn, x.drawn); assert.match((await c.state()).screen, /Left/); assert.equal((await c.state()).s.seats[0].run.score, 2); await until(async () => !(await a.queue()), 'its result taken');
+      })(),
+      (async () => { // a closing page's leave goes as a beacon too (text/plain); the same tab back after a lost leave
+        const [a, b] = await begun(); await a.net({ dropLeave: true }); await a.close(); assert.deepEqual((await a.beacons()).map((x) => [x.op, x.p.marks, typeof x.page]), [['leave', '11', 'string']]); await until(async () => (await b.state()).s.seats[0].run.over === 'left', 'left', 2500);
+        const [c, d, code] = await begun(); await c.net({ dropLeave: true }); await c.leave(); await sleep(500); await c.open(code); await until(async () => (await d.state()).s.seats[0].run.over === 'left' && /You left/.test((await c.state()).screen), 'quit', 4000); assert.deepEqual((await c.locks()).held, []);
+      })(),
+      (async () => { // polls that never settle: given up after their timeout, and the run goes on to a whole result
+        const [a, b] = await begun(); await a.net({ stall: true }); await sleep(23e3); await a.solve(1); await a.net({ stall: false }); await until(async () => { const r = (await b.state()).s.seats[0].run; return r.score === 3 && !r.over; }, 'back', 14e3); await a.end(); await b.end(); await until(async () => /duel-lane-1/.test((await a.state()).lanes), 'the result'); assert.doesNotMatch((await a.state()).screen, /Left|Waiting/);
+      })(),
+    ]);
+  } finally { for (const c of all) await c.stop(); await S.stop(child); }
+});
 await test('the result page: lanes and cards with both players\' results; polls repaint nothing; a reload, another tab\'s storage, an old page on one side, a result that changes while it is looked at', async () => {
   const child = await S.boot(DB, { TINUE_CONTEST: '1' }), all = [], sleep = (ms) => new Promise((r) => setTimeout(r, ms)); let g = 0x900;
   const mk = (o = {}) => { const c = duelClient({ base: S.base, gid: (++g).toString(16).padStart(32, '0'), ...o }); all.push(c); return c; };
@@ -602,8 +681,8 @@ await test('the result page: lanes and cards with both players\' results; polls 
         await until(async () => /No times/.test((await a.state()).screen), 'said'); const x = await a.state(); assert.match(x.cards, /\[2 picture/); assert.match(x.cards, /You ✓ solved 1.0s . Guest ✓ solved/); assert.ok(!/duel-lane-\d/.test(x.lanes)); assert.match(x.read[0], /^2 solved 0 mistakes best combo 2$/);
       })(),
       (async () => { // the other's result, provisional, then final, while this one looks at it
-        const [a, b] = await begun(); await sleep(1500); await a.solve(1); await b.solve(3); await sleep(1200); await b.net({ cut: true }); await a.end(); await until(async () => /Score may change/.test((await a.state()).screen), 'provisional', 40e3);
-        const x = await a.state(); assert.match(x.screen, /^You lost/); assert.ok(!/duel-lane-\d|No times/.test(x.lanes)); assert.deepEqual(x.read, ['1 solved 0 mistakes', '3 solved 0 mistakes']); assert.equal(x.cards, ''); assert.ok(!x.s.ids); await b.end(); await b.net({ cut: false }); await until(async () => /duel-lane-1/.test((await a.state()).lanes), 'final', 30e3); assert.doesNotMatch((await a.state()).screen, /may still change/);
+        const [a, b] = await begun(); await sleep(1500); await a.solve(1); await b.solve(3); await sleep(1200); await b.net({ cut: true }); await a.end(); await until(async () => /Guest lost connection. Score may change/.test((await a.state()).screen), 'provisional', 40e3);
+        const x = await a.state(); assert.match(x.screen, /^You lost/); assert.ok(!/No times/.test(x.lanes)); assert.match(x.lanes, /id="duel-lane-1"[^>]*><span>Waiting…<\/span><\/div>/); assert.equal((x.lanes.match(/data-k="0"/g) || []).length, 1); assert.equal((x.lanes.match(/data-k="1"/g) || []).length, 0); assert.deepEqual(x.read, ['1 solved 0 mistakes best combo 1', '3 solved 0 mistakes']); assert.match(x.cards, /^\[1 picture .*You ✓ solved.*Guest …/); assert.doesNotMatch(x.cards + x.lanes, /not reached|\[2/); assert.doesNotMatch(x.screen, /You lost connection/); assert.ok(!x.s.ids); await b.end(); await b.net({ cut: false }); await until(async () => /data-k="1"/.test((await a.state()).lanes), 'final', 30e3); x.f = await a.state(); assert.doesNotMatch(x.f.screen, /may change|Waiting/); assert.match(x.f.cards, /\[3 picture/); assert.equal(x.f.drawn, x.drawn, 'in place');
       })(),
     ]);
   } finally { for (const c of all) await c.stop(); await S.stop(child); }
@@ -619,7 +698,7 @@ await test('the page\'s side: solo posts and reads nothing of a duel\'s; duel.js
   const rush = fs.readFileSync(path.join(ROOT, 'public/rush.js'), 'utf8'), duel = fs.readFileSync(path.join(ROOT, 'public/duel.js'), 'utf8');
   assert.match(rush, /const DUEL = window\.TINUE_DUEL === true/); assert.doesNotMatch(rush, /^import .*duel/m);
   assert.match(rush, /if \(s\.duel\) \{[^\n]*return s\.duel\.ended\(s\); \}[^\n]*\n  if \(s\.gone !== 'left' && !s\.boardDown\) saveRun\(rec\);/);
-  assert.match(rush, /if \(s\?\.duel\) \{ if \(!s\.ended && !s\.gone\) s\.duel\.left\(s\); return; \}/);
+  assert.match(rush, /if \(s\?\.duel\) \{ if \(!s\.ended && !s\.gone\) s\.duel\.left\(s, keepalive\); return; \}/);
   assert.doesNotMatch(duel, /Date\.now\(\)[^;]*goAt|rushHistory|rushBest|rushQueue|rushSpares|api\/rush\/(result|run|best|top)/);
   assert.doesNotMatch(duel, /[?&](code|seat|gid)=/, 'nothing in a URL');
   // (each of these is a fairness or an isolation rule no node test can reach: the browser's, scripts/e2e-duel.mjs)
