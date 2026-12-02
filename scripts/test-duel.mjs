@@ -378,6 +378,11 @@ await test('a run whose page is gone is final as soon as it is known: another pa
     const w2 = room(), [d] = await played(w2), e = back(w2, d); e.seat = d.seat; await e.poll(); await e.poll({ dead: d.page }); assert.deepEqual([e.me().run.over, e.s.elsewhere], ['left', undefined], 'by a poll');
     const w3 = room(), [f, g] = await played(w3), h = back(w3, f); await f.prog('1111', { end: true }); await h.op('join', { dead: f.page }); assert.equal(h.me().run.over, 'done', 'a finished run stays one'); void g;
   }
+  { // two fresh pages, each of which knows that the run's is gone: the later one has the seat, and keeps it (and its Rematch)
+    const w = room(), [a, b] = await played(w), c = back(w, a), d = back(w, a); d.page = 'dfresh000'; const dead = a.page; await c.op('join', { dead }); await d.op('join', { dead }); assert.equal(d.s.elsewhere, undefined);
+    const swap = async (n) => { for (let i = 0; i < n; i++) { T += 1000; await c.poll(c.s.elsewhere ? { dead } : {}); await d.poll(d.s.elsewhere ? { dead } : {}); assert.deepEqual([c.s.elsewhere, d.s.elsewhere], [true, undefined], String(i)); } };
+    await c.poll({ dead }); await swap(10); await b.prog('11', { end: true }); assert.equal(b.s.phase, 'done'); await swap(10); await d.poll({ ready: true }); await c.poll({ dead }); await b.poll(); assert.equal(b.you().ready, true); await b.poll({ ready: true }); await d.poll(); assert.equal(d.s.phase, 'load');
+  }
   { // before go: as its leave would have: the other waits, the fresh page takes a seat
     const w = room(), [a, b] = await lobby(w); await go(a, b); T -= 3000; const c = back(w, a); await c.op('join', { dead: a.page }); assert.deepEqual([c.s.phase, c.s.seats.every(Boolean), c.s.elsewhere], ['lobby', true, undefined]); await b.poll(); assert.equal(b.s.phase, 'lobby');
     const w2 = room(), [d, e] = await lobby(w2); await d.poll({ ready: true }); await e.poll({ ready: true }); await d.poll(); assert.equal(d.s.phase, 'load'); const f = back(w2, d); f.seat = d.seat; assert.equal((await f.poll({ dead: d.page })).body.error, 'seat'); await f.join(); assert.equal(f.s.phase, 'lobby');
@@ -645,6 +650,16 @@ await test('a tab closed mid-run and the link opened again: the fresh page knows
       (async () => { // a closing page's leave goes as a beacon too (text/plain); the same tab back after a lost leave
         const [a, b] = await begun(); await a.net({ dropLeave: true }); await a.close(); assert.deepEqual((await a.beacons()).map((x) => [x.op, x.p.marks, typeof x.page]), [['leave', '11', 'string']]); await until(async () => (await b.state()).s.seats[0].run.over === 'left', 'left', 2500);
         const [c, d, code] = await begun(); await c.net({ dropLeave: true }); await c.leave(); await sleep(500); await c.open(code); await until(async () => (await d.state()).s.seats[0].run.over === 'left' && /You left/.test((await c.state()).screen), 'quit', 4000); assert.deepEqual((await c.locks()).held, []);
+      })(),
+      (async () => { // two fresh tabs after that: the later one has the result, and neither is drawn again
+        const [a, b, code, again] = await begun(), k = await a.locks(); await a.stop(); const c = again(), d = again(); await c.keep(k.kept); await d.keep(k.kept); await c.open(code); await until(async () => /You left/.test((await c.state()).screen), 'c', 3000); await d.open(code); await until(async () => /You left/.test((await d.state()).screen), 'd', 3000);
+        const calm = async () => { await until(async () => /Open in another tab/.test((await c.state()).screen), 'told', 4000); await sleep(1500); const n = [(await c.state()).drawn, (await d.state()).drawn]; await sleep(6000); assert.deepEqual([(await c.state()).drawn, (await d.state()).drawn], n); assert.equal((await d.state()).s.elsewhere, undefined); };
+        await calm(); await b.end(); await until(async () => /duel-lane-1/.test((await d.state()).lanes), 'lanes', 4000); await calm();
+      })(),
+      (async () => { // finished out of reach, its page gone before the network is back: the fresh page sends that result first, and it counts
+        const [a, b, code, again] = await begun(); await a.net({ cut: true }); await a.solve(2); await a.end(); const k = await a.locks(), q = await a.queue(); assert.ok(q.length === 1 && k.kept); await a.stop();
+        const c = again(); await c.net({ cut: true }); await c.keep(k.kept); await c.queue(q); await c.open(code); await sleep(2500); assert.equal((await c.queue()).length, 1); await c.net({ cut: false });
+        await until(async () => { const r = (await b.state()).s.seats[0].run; return r.score === 4 && r.over === 'done'; }, 'it counts', 8000); assert.equal(await c.queue(), null); await b.end(); await until(async () => /duel-lane-1/.test((await c.state()).lanes), 'lanes', 5000); for (const x of [await c.state(), await b.state()]) assert.doesNotMatch(x.screen, /Left|You left|Waiting/);
       })(),
       (async () => { // polls that never settle: given up after their timeout, and the run goes on to a whole result
         const [a, b] = await begun(); await a.net({ stall: true }); await sleep(23e3); await a.solve(1); await a.net({ stall: false }); await until(async () => { const r = (await b.state()).s.seats[0].run; return r.score === 3 && !r.over; }, 'back', 14e3); await a.end(); await b.end(); await until(async () => /duel-lane-1/.test((await a.state()).lanes), 'the result'); assert.doesNotMatch((await a.state()).screen, /Left|Waiting/);

@@ -77,7 +77,7 @@ async function browser(k, { slow = 0, skew = 0, calm = false, duel = true, cross
   // (cross: the API as it is, on another site; b.api: what it was asked, as [method, op, content type])
   if (cross) { b.api = []; b.apiPort = PORT0 + 20 + k; const gate = http.createServer(async (req, res) => {
     const chunks = []; try { for await (const c of req) chunks.push(c); } catch {}
-    if (b.cut) return res.destroy(); if (b.stuck) { res.on('close', () => {}); return; }
+    if (b.cut || b.noApi) return res.destroy(); if (b.stuck) { res.on('close', () => {}); return; }
     let op = null; try { op = JSON.parse(Buffer.concat(chunks)).op; } catch {} b.api.push([req.method, op, (req.headers['content-type'] || '').split(';')[0], req.url]);
     const up = http.request({ host: '127.0.0.1', port: S.PORT, method: req.method, path: req.url, headers: { ...req.headers, host: `localhost:${b.apiPort}` } }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
     up.on('error', () => res.destroy()); up.end(Buffer.concat(chunks));
@@ -177,7 +177,7 @@ const startAt = (b) => b.ev(`(() => { const s = window.__seen; for (let i = s.le
 const solo = () => { const d = new DatabaseSync(DB, { readOnly: true }); const r = ['rush_runs', 'rush_lead', 'attempts'].map((t) => d.prepare('SELECT COUNT(*) n FROM ' + t).get().n); d.close(); return r.join(); };
 
 let ok = 0, failed = 0;
-const step = async (phase, name, fn) => { if (!PHASES.includes(phase)) return; const t = Date.now(); try { await fn(); ok++; console.log('ok', name, `(${((Date.now() - t) / 1000).toFixed(0)} s)`); } catch (e) { failed++; for (const b of all) b.mode = b.hold = b.cut = null; console.error('FAIL', name, '\n', e.stack); for (const b of all) { await b.shot?.('FAIL-' + phase + '-' + b.name).catch(() => {}); console.error(b.name, b.errors?.slice(-3)); } } };
+const step = async (phase, name, fn) => { if (!PHASES.includes(phase)) return; const t = Date.now(); try { await fn(); ok++; console.log('ok', name, `(${((Date.now() - t) / 1000).toFixed(0)} s)`); } catch (e) { failed++; for (const b of all) b.mode = b.hold = b.cut = b.noApi = null; console.error('FAIL', name, '\n', e.stack); for (const b of all) { await b.shot?.('FAIL-' + phase + '-' + b.name).catch(() => {}); console.error(b.name, b.errors?.slice(-3)); } } };
 
 const A = await browser(0), B = await browser(1);
 await step('full', 'a whole duel: link, lobby, countdown in step, live strip, finish, result, rematch, back', async () => {
@@ -270,6 +270,15 @@ if (PHASES.includes('close')) {
   await step('close', 'a page killed without a word (a crash: no pagehide), and the link opened again at once: known by its lock, not by 20 s of silence', async () => {
     const code = await play(), id = X.target; X.cdp('Page.crash').catch(() => {}); await sleep(1200); assert.equal(X.api.filter((x) => x[1] === 'leave').length, 0, 'no leave'); const t = Date.now();
     await reopen(code); await X.has('You left', 6000); await yLeft(3000); console.log(`   known ${((Date.now() - t) / 1000).toFixed(1)} s after it was opened`); assert.ok(Date.now() - t < 9000); await ended(Y, 90e3); await whole(X); await whole(Y); await X.closeTab(id);
+  });
+  await step('close', 'reloaded mid-run, then a second tab: one of them has the seat, and neither changes again, in the run and after it', async () => {
+    const code = await play(30e3); await X.cdp('Page.reload'); await X.has('You left', 8000); const a = { cdp: X.cdp, target: X.target }; await reopen(code); await X.has('You left', 6000); const b = { cdp: X.cdp, target: X.target };
+    const at = async (t) => { X.cdp = t.cdp; X.target = t.target; return X.text(); }, calm = async (re) => { await sleep(2500); for (let i = 0; i < 10; i++) { assert.match(await at(a), /Open in another tab/); assert.match(await at(b), re); await sleep(900); } };
+    await calm(/You left/); await ended(Y, 60e3); await calm(/Puzzles/); await at(b); await X.closeTab(a.target); await whole(X); await whole(Y);
+  });
+  await step('close', 'finished while out of reach, reloaded there, then the network: the result counts', async () => {
+    const code = await play(25e3); X.noApi = true; await solve(X, 1); await solve(X, 2); await ended(X, 60e3); await sleep(500); await X.cdp('Page.reload'); await sleep(2500); assert.match(await X.text(), /Loading|Can’t reach/); X.noApi = false; await ended(Y, 60e3); await whole(X); await whole(Y);
+    assert.equal(await X.ev(`document.querySelectorAll('#duel-lane-0 i').length`), 3); for (const b of [X, Y]) assert.doesNotMatch(await b.text(), /Left/); assert.equal(await codeOf(X), code); assert.equal(await X.ev(`localStorage.getItem('tinue.duelQueue')`), null);
   });
   await step('close', 'a second tab of a player in a run kills nothing, though the first is then a hidden one; that one ends with its whole result', async () => {
     const code = await play(50e3), one = await reopen(code), two = X.target; await X.has('Open in another tab'); await X.cdp('Page.bringToFront'); await sleep(35e3); assert.match(await X.text(), /Open in another tab/); assert.doesNotMatch(await bar(Y), /Left/);

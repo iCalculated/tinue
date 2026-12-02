@@ -230,11 +230,12 @@ CREATE TABLE IF NOT EXISTS duel_results (
   // Another page of this player has the seat: the run's own, quiet for LEFT_MS, isn't waited for.
   const replaced = (room, i, page, t) => { const s = room.seats[i]; if (s.page === page && s.run?.over && s.run.page !== page) quit(room, i, t); };
   // A fresh page knows that the one playing is gone (the same browser's: duel.js). Before the run: as that one's leave.
+  // The seat is its only while it is still the dead page's: of two fresh pages the later keeps it.
   function buried(room, i, dead, page, t) {
     const s = room.seats[i], r = s.run;
     if (typeof dead !== 'string' || dead === page || dead !== (r ?? s).page || r?.over === 'done') return;
     if (room.phase === 'load' || (room.phase === 'run' && t < room.goAt && room.seats.every((x) => x.run.began == null))) { if (on) free(room, i, t); }
-    else if (r) { quit(room, i, t); if (s.page !== page) { s.page = page; s.n = 0; s.ready = s.board = false; s.seen = t; } }
+    else if (r) { quit(room, i, t); if (s.page === dead) { s.page = page; s.n = 0; s.ready = s.board = false; s.seen = t; } }
   }
   function over(r, how, t, auto) { if (r.over !== how) r.endedAt = t; r.over = how; r.auto = auto; r.paused = false; }
   // Both runs over: the round is done, and each has its row (from progress where no result came yet).

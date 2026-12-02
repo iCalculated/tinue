@@ -103,8 +103,10 @@ async function poll() {
   clearTimeout(timer);
   let r = null;
   try {
-    const dead = !c.joined || c.s?.elsewhere ? await deadPage(c) : null, gone = dead ? { dead } : {};
+    const back = !playing() && (!c.joined || c.s?.elsewhere), first = back ? await sendOwn(c) : 'sent';
+    const dead = back && first === 'sent' ? await deadPage(c) : null, gone = dead ? { dead } : {};
     if (C !== c || flight !== me) return;
+    if (first === 'net' && c.fails < 30) throw first; // (no network: a poll lost)
     t0 = performance.now();
     r = await call(c.joined ? { op: 'poll', code: c.code, seat: c.seat, n: ++asked, hidden: document.hidden, rtt: D.rttOf(c.samples), board: c.board && K.frameUp(),
       ...(c.s ? { ep: c.s.ep } : {}), ...(c.s && c.wantEp === c.s.ep ? { ready: c.want } : {}), ...(c.have ? { have: c.have } : {}), ...gone, ...quitBody(c), ...progressBody() }
@@ -482,13 +484,22 @@ function sendResult(c, s, keepalive = false) {
   writeQ([...without(body.run), { t: Date.now(), body }].slice(-QUEUE_MAX));
   post(body, keepalive);
 }
-async function post(body, keepalive = false) {
+async function post(body, keepalive = false, timeout) {
   let r = null, failed = false;
-  try { r = await K.api(URL_ + '/result', body, { quiet: true, keepalive }); } catch { failed = true; }
-  if (K.R.postOutcome(r, failed) === 'keep') return false;
+  try { r = await K.api(URL_ + '/result', body, { quiet: true, keepalive, timeout }); } catch { failed = true; }
+  if (K.R.postOutcome(r, failed) === 'keep') return failed ? null : false;
   writeQ(without(body.run));
   if (C) soon();
   return true;
+}
+// A run finished here and not taken yet goes before this page says the one that played it is gone (or takes its seat): it
+// counts, where a run given up for gone is left. 'sent' (or none), 'net' (no network), 'kept' (the server's no, tried later).
+async function sendOwn(c) {
+  const mine = queued().filter((x) => x.body.code === c.code);
+  if (!mine.length) return 'sent';
+  if (performance.now() < c.ownP) return 'kept';
+  for (const x of mine) { const r = await post(x.body, false, 8000); if (!r) { if (r === false) c.ownP = performance.now() + 15e3; return r === false ? 'kept' : 'net'; } }
+  return 'sent';
 }
 let flushing = false, flushed = -1e9;
 async function flushQueue(every = 0) {
