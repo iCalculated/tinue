@@ -60,6 +60,11 @@ go. One row per seat and round. Left or flagged duel runs are only in `duel_resu
 clock ran from go (solo: from the first move), and both players of a round had the same puzzles
 (`SELECT * FROM rush_runs WHERE duel IS NULL` for solo alone).
 
+The stats page (`scripts/players-live/`) counts every finished puzzle: attempts, and those of Rush, Streak and duel runs
+(left runs' too). A duel run counts once, from `rush_runs`, else from `duel_results` (unflagged). Time played is
+`attempts.ms` plus a run's `rush_puzzles.ms` less its `paused_ms`, ten minutes a puzzle at most: gaps between rows would
+guess at what these record. A left duel mostly has no times, so counts none.
+
 ## Other collections we looked at (and don't publish)
 
 - **Ditaktic daily puzzles** by Nqeron (ditaktic.blogspot.com, ~1,050 hand-picked and annotated,
