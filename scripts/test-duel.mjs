@@ -878,7 +878,7 @@ await test('the page\'s side: solo posts and reads nothing of a duel\'s; duel.js
   // (each of these is a fairness or an isolation rule no node test can reach: the browser's, scripts/e2e-duel.mjs)
   assert.match(rush, /const calm = \(\) => !st\?\.duel && reducedMotion\(\);/); assert.match(rush, /function snapshot\(s\) \{ const b = s && !s\.duel &&/); assert.match(rush, /function morePuzzles\(\) \{\n  if \(!st \|\| st\.duel \|\|/);
   assert.match(rush, /begin\(puzzles, hooks\) \{[\s\S]{0,200}puzzles: puzzles\.map\(turned\)/); assert.match(rush, /if \(DUEL && DUEL_ARG\.test\(arg/); assert.match(rush, /if \(DUEL\) buildDuel\(\);/); assert.match(rush, /async function startDuel\(\) \{\n  const g = \+\+gen,/);
-  assert.match(rush, /if \(duelMod\?\.playingNow\(\)\) return history\.replaceState/); assert.match(duel, /const link = \(\) => location\.origin \+ K\.base\(\) \+ '#\/rush\/'/);
+  assert.match(rush, /if \(duelMod\?\.playingNow\(\)\) return history\.replaceState/); assert.match(duel, /const link = \(round = 0\) => location\.origin \+ K\.base\(\) \+/);
   assert.match(fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), /\.enter\(\{ frame: board, arg, app: APP \}\)/); assert.match(fs.readFileSync(path.join(ROOT, 'public/api.js'), 'utf8'), /&& path !== '\/api\/rush\/duel'\) reportSlow/);
   const view = fs.readFileSync(path.join(ROOT, 'public/duel-result.js'), 'utf8'); assert.doesNotMatch(view + duel, /localStorage|history\.(push|replace)State/); assert.doesNotMatch(view, /api|fetch\(/, 'the result page asks nothing of its own'); assert.match(rush, /cardHTML\(rec, i\)\)\.join/); assert.match(rush, /lookBack\(rec\) : null/);
   assert.deepEqual(R.queueOf([{ t: T, body: { run: 'x.y.z|1' } }], T).length, 1);

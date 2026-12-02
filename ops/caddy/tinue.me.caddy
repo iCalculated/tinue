@@ -22,6 +22,11 @@
 tinue.me {
 	import tls
 	redir /beta /beta/
+	# a duel's link, for chat apps (server/duel-card.js): the API's, at the page's own address
+	@duel path /duel/* /beta/duel/*
+	handle @duel {
+		import upstream
+	}
 	handle_path /beta/* {
 		root * /srv/tinue-page/beta
 		import page

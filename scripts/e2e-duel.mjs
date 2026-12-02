@@ -60,7 +60,7 @@ async function browser(k, { slow = 0, skew = 0, calm = false, duel = true, cross
     if (api && b.slow) await sleep(b.slow);
     if (b.hold && req.url.startsWith(b.hold)) await sleep(3000);
     if (b.cut) return res.destroy();
-    const up = http.request({ host: '127.0.0.1', port: S.PORT, method: req.method, path: req.url, headers: { ...req.headers, 'accept-encoding': 'identity', host: `127.0.0.1:${S.PORT}` } }, async (r) => {
+    const up = http.request({ host: '127.0.0.1', port: S.PORT, method: req.method, path: req.url, headers: { ...req.headers, 'accept-encoding': 'identity', host: req.url.startsWith('/duel/') ? req.headers.host : `127.0.0.1:${S.PORT}` } }, async (r) => {
       const out = []; for await (const c of r) out.push(c);
       let buf = Buffer.concat(out);
       if (req.url.startsWith('/rush-rules.js')) buf = Buffer.from(buf.toString().replace('RUSH_MS = 180e3', `RUSH_MS = ${RUN_MS}`));
@@ -185,9 +185,9 @@ await step('full', 'a whole duel: link, lobby, countdown in step, live strip, fi
   const s0 = solo();
   await A.goto('#/rush'); await A.until(`!!document.querySelector('#rush-duel-go')`, 'Duel'); await sleep(400); await A.shots3('1-start');
   await A.click('#rush-duel-go'); await A.has('Waiting…');
-  assert.equal(await A.ev(`document.querySelector('#duel-url').value`), A.base + '#/rush/' + await codeOf(A));
+  assert.equal(await A.ev(`document.querySelector('#duel-url').value`), A.base + 'duel/' + await codeOf(A));
   await A.shots3('2-waiting');
-  await A.ev(`Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__copied = t; } } }), 1`); await A.click('#duel-copy'); assert.equal(await A.ev('window.__copied'), A.base + '#/rush/' + await codeOf(A)); await A.has('Copied');
+  await A.ev(`Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__copied = t; } } }), 1`); await A.click('#duel-copy'); assert.equal(await A.ev('window.__copied'), A.base + 'duel/' + await codeOf(A)); await A.has('Copied');
   await B.goto('#/rush/' + await codeOf(A)); await A.has('Board ready'); await B.has('Board ready');
   await B.click('#duel-ready'); await A.until(`[...document.querySelectorAll('.duel-rows li')][1].innerText.includes('Ready')`, 'theirs'); await sleep(300); await A.shots3('3-ready');
   assert.ok(!await A.ev('window.__set') && !await B.ev('window.__set'), 'no puzzles before both are ready');
@@ -213,6 +213,12 @@ await step('full', 'a whole duel: link, lobby, countdown in step, live strip, fi
   assert.deepEqual(await A.ev(`['rushQueue', 'duelQueue'].map((k) => localStorage.getItem('tinue.' + k))`), [null, null]); assert.equal(await A.ev(`JSON.parse(localStorage.getItem('tinue.rushBest'))[6].rush.all`), 2); assert.deepEqual(await recent(A), ['Duel, 2–1 vs Guest']); assert.deepEqual(await recent(B), ['Duel, 1–2 vs Guest']);
   const first = (await A.ev('window.__set')).map((p) => p.id);
   await A.cdp('Page.reload'); await A.has('You won'); await sleep(3000); assert.deepEqual(await recent(A), ['Duel, 2–1 vs Guest'], 'a reload and polls: once');
+  // the round's link: shared; whoever played it is sent on, anyone else sees the picture
+  { const code = await codeOf(A), link = A.base + 'duel/' + code + '/1', to = (u) => A.cdp('Page.navigate', { url: u });
+    await A.ev(`Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__copied = t; } } }), 1`); await A.click('#duel-share'); assert.equal(await A.ev('window.__copied'), link); await A.has('Copied'); await A.has('Share', 4000);
+    const kept = await A.ev(`(() => { const x = [sessionStorage.getItem('tinue.duel'), localStorage.getItem('tinue.rushHistory')]; sessionStorage.removeItem('tinue.duel'); localStorage.removeItem('tinue.rushHistory'); return x; })()`);
+    await to('about:blank'); await to(link); await A.until(`document.querySelector('img')?.naturalWidth === 1200`, 'the picture'); for (const [w, h] of SIZES) { await A.size(w, h); await sleep(200); await A.shot('15-round-link-' + w); assert.ok(await A.ev('document.documentElement.scrollWidth <= innerWidth')); } await A.size(1280, 800); assert.equal(await A.ev('location.pathname'), '/duel/' + code + '/1'); assert.equal(await A.ev(`document.querySelector('a').textContent`), 'Play Rush');
+    await A.ev(`sessionStorage.setItem('tinue.duel', ${JSON.stringify(kept[0])}), localStorage.setItem('tinue.rushHistory', ${JSON.stringify(kept[1])})`); await to('about:blank'); await to(link); await A.until(`location.hash === '#/rush/${code}'`, 'sent on'); await A.has('You won'); await A.until(`!document.querySelector('#duel-rematch').disabled`, 'Rematch'); }
   // rematch
   await A.click('#duel-rematch'); await B.has('Guest wants a rematch'); await A.has('Waiting for Guest'); await B.shot('8-rematch-1280'); await B.click('#duel-rematch'); await onRun(A); await begun(A); await begun(B);
   const second = (await A.ev('window.__set')).map((p) => p.id); assert.ok(!second.some((x) => first.includes(x)), 'fresh puzzles');

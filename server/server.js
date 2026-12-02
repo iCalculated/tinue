@@ -22,6 +22,7 @@ import { createMoveApi } from './move.js';
 import { createShadow } from './shadow.js';
 import { createRush } from './rush.js';
 import { createDuel } from './duel.js';
+import { createDuelCards, isDuelPath } from './duel-card.js';
 import { addSettingsColumn, cleanSettings, mergeSettings, readSettings, MAX_BYTES } from './settings.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -428,6 +429,10 @@ function share(req, res, id, png) {
   const html = sharePage(p, { shareUrl: `${here}/p/${id}`, imageUrl: `${here}/p/${id}.png`, puzzleUrl: `${SITE}#/puzzle/${encodeURIComponent(id)}` });
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=3600' }).end(req.method === 'HEAD' ? undefined : html);
 }
+
+// A duel's link (server/duel-card.js). Its addresses are the page's own (SITE; a dev server's, its own).
+const duelCards = createDuelCards({ duel, limited: (...a) => limited(...a), ip: (req) => ip(req),
+  base: (req) => (DEV && /^[\w.:[\]-]+$/.test(req.headers.host || '') ? `http://${req.headers.host}/` : SITE) });
 
 const json = (res, code, obj, headers = {}) => res.writeHead(code, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(obj));
 
@@ -891,6 +896,14 @@ function logLine(line) {
   } catch {}
 }
 
+// A duel's code lets its holder take the empty seat: it is in no log (the route's shape only, however the path is written).
+function logUrl(u) {
+  let p = u;
+  try { p = decodeURIComponent(u); } catch { p = u.replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))); }
+  p = p.replace(/\\/g, '/');
+  return /^(?!\/api\/rush\/duel(?:\/result)?(?:[?#]|$)).*\/duel(?:[\/;]|$)/is.test(p) ? (/^\/beta\//i.test(p) ? '/beta' : '') + '/duel/*' : u;
+}
+
 // A malformed request must never take the process down.
 process.on('unhandledRejection', (e) => console.error('unhandled rejection', e));
 process.on('uncaughtException', (e) => console.error('uncaught exception', e));
@@ -903,7 +916,7 @@ const server = http.createServer(async (req, res) => {
     if (res.quiet) return; // (an answered duel poll, one a second per player: server/duel.js)
     const ms = Number(process.hrtime.bigint() - t0) / 1e6;
     // With the /api/move routes on, a nonce= in any query string is blanked (a nonce is a capability; it goes in a header).
-    const u = moveApi.routes.size ? (req.url || '').replace(/([?&;]nonce=)[^&;#]*/gi, '$1-') : req.url || '';
+    const u = logUrl(moveApi.routes.size ? (req.url || '').replace(/([?&;]nonce=)[^&;#]*/gi, '$1-') : req.url || '');
     logLine(`${new Date().toISOString()} ${req.method} ${u.slice(0, 200)} ${res.statusCode} ${ms.toFixed(1)}ms ${who(req)}${res.userId ? ' u' + res.userId : ''}`);
   });
   try {
@@ -914,6 +927,7 @@ const server = http.createServer(async (req, res) => {
     let sm;
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) await api(req, res, url);
     else if ((req.method === 'GET' || req.method === 'HEAD') && (sm = /^\/p\/([\w.-]+?)(\.png)?$/.exec(url.pathname))) share(req, res, sm[1], !!sm[2]);
+    else if ((req.method === 'GET' || req.method === 'HEAD') && isDuelPath(url.pathname)) duelCards.handle(req, res, url);
     else serveStatic(req, res, url);
   } catch (e) {
     if (e instanceof TypeError && e.code === 'ERR_INVALID_URL') { if (!res.headersSent) res.writeHead(400).end(); return; }
