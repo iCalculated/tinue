@@ -140,7 +140,7 @@ export class NinjaBoard {
     let f = el.querySelector('iframe');
     if (!f) { f = document.createElement('iframe'); f.src = this._src(); f.style.opacity = '0'; f.dataset.t0 = performance.now(); el.replaceChildren(f); }
     this.iframe = f;
-    f.title = 'Tak board (PTN Ninja)';
+    f.setAttribute('aria-label', 'Tak board (PTN Ninja)'); // (not a title: browsers show that as a tooltip when the mouse rests on the board)
     this._shape(6);
     this.ready = new Promise((resolve) => { this._resolve = resolve; });
     this._waiters = []; this._ups = [];

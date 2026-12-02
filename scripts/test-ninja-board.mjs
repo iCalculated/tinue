@@ -446,4 +446,9 @@ await test('Rush\'s pictures get the player\'s built-in theme from the frame: se
   off(); rush.giveBack?.(); b.destroy(); ls.delete('tinue.ninjaThemes');
 });
 
+await test('the board\'s frame has a name for screen readers but no title (a tooltip over the board)', async () => { const { readFileSync } = await import('node:fs');
+  for (const f of ['ninja.js', 'index.html']) assert.doesNotMatch(readFileSync(new URL('../public/' + f, import.meta.url), 'utf8'), /\bf\.title\s*=|<iframe[^>]*\stitle=/, f);
+  assert.match(readFileSync(new URL('../public/ninja.js', import.meta.url), 'utf8'), /f\.setAttribute\('aria-label', 'Tak board \(PTN Ninja\)'\)/);
+});
+
 console.log(`all ${n} passed`);
