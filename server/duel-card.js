@@ -8,7 +8,7 @@
 // and a refused request, is the general card (200), so a chat never shows an error. Codes aren't logged (server.js logUrl).
 //
 // Discord keeps a preview for about 30 minutes and doesn't redraw posted messages, so a round has its own address. A
-// picture's carries what is drawn in it (?v=), and is kept for good under that address only.
+// picture's carries what is drawn in it (?v=), and is kept under that address only: a day, as a name is drawn in it (a round not over: an hour).
 // No animated picture: a moving one is 10 to 50 times the bytes and the work, and phones show its first frame or nothing.
 import crypto from 'node:crypto';
 import { canvas, fit, mix, textWidth } from './paint.js';
@@ -63,27 +63,27 @@ export function duelPng({ names, runs }) {
 }
 // The trajectories: both scores over time (over the puzzles, where a run has no times), the gap in its leader's colour, a line
 // that glows and whitens with the combo it is on.
-const TOP = 212;
+const TOP = 212, APART = 5;
 function drawRace(cv, runs, L, end, x) {
-  const base = L ? LANES - 24 : HEIGHT - 48, max = Math.max(1, ...runs.map((r) => r.score)), y = (s) => base - (base - TOP) * s / max;
+  const base = L ? LANES - 28 : HEIGHT - 52, top = D.outcome(...runs).win < 0 ? 1 : 0, max = Math.max(1, ...runs.map((r) => r.score)), y = (s) => base - (base - TOP) * s / max;
   const path = runs.map((r, k) => (L ? steps(L.lanes[k].blocks, L.lanes[k].start) : steps([...r.marks].map((m, i) => ({ to: i + 1, ok: m === '1', combo: 0 })), 0)));
   const stop = path.map((p, k) => (L ? Math.max(L.lanes[k].end, p.at(-1).t) : p.at(-1).t));
-  cv.rect(X, base + 5, W, 2, LINE);
+  cv.rect(X, base + 9, W, 2, LINE);
   const at = [...path[0].map((o) => [o.t, 0, o.s]), ...path[1].map((o) => [o.t, 1, o.s])].sort((a, b) => a[0] - b[0]), s = [0, 0];
   at.forEach(([t, k, v], i) => {
     s[k] = v;
     const to = at[i + 1]?.[0] ?? end, lo = Math.min(...s), hi = Math.max(...s);
     if (hi > lo && to > t) cv.rect(x(t), y(hi), x(to) - x(t), y(lo) - y(hi), SEAT[s[0] > s[1] ? 0 : 1], 0.2);
   });
-  for (const k of runs[0].score >= runs[1].score ? [1, 0] : [0, 1]) { // (the winner's over the other's)
-    const by = [[], [], [], [], []], p = path[k], last = p.at(-1);
+  for (const k of [1 - top, top]) { // (the winner's over the other's, and a little higher: both are seen where they coincide)
+    const off = k === top ? -APART : APART, Y = (s) => y(s) + off, by = [[], [], [], [], []], p = path[k], last = p.at(-1);
     p.forEach((o, i) => {
       const n = p[i + 1];
-      by[D.shadeOf(o.combo)].push([[x(o.t), y(o.s)], [x(n ? n.t : stop[k]), y(o.s)]]);
-      if (n && n.s !== o.s) by[D.shadeOf(n.combo)].push([[x(n.t), y(o.s)], [x(n.t), y(n.s)]]);
+      by[D.shadeOf(o.combo)].push([[x(o.t), Y(o.s)], [x(n ? n.t : stop[k]), Y(o.s)]]);
+      if (n && n.s !== o.s) by[D.shadeOf(n.combo)].push([[x(n.t), Y(o.s)], [x(n.t), Y(n.s)]]);
     });
     by.forEach((list, i) => cv.lines(list, 7 + i, i < 4 ? SEAT[k] : mix(SEAT[k], WHITE, 0.35), 1, 14 + i * 5, 0.25 + i * 0.1));
-    const dot = [[[x(stop[k]), y(last.s)], [x(stop[k]), y(last.s)]]];
+    const dot = [[[x(stop[k]), Y(last.s)], [x(stop[k]), Y(last.s)]]];
     cv.lines(dot, 28, BG); cv.lines(dot, 20, SEAT[k], 1, 20, 0.5);
   }
 }
@@ -106,13 +106,13 @@ function words(g) {
   const tally = g.rounds[0] + g.rounds[1] + g.rounds[2] > 1 ? `Rounds ${g.rounds[0]}–${g.rounds[1]}` : null;
   if (g.state === 'on') return { title: `${names[0]} v ${names[1]}`, desc: [tally, 'tinue Rush'].filter(Boolean).join(' · '), big: `## ${names.map(md).join(' v ')}`, lines: tally ? [tally] : [], color: NEUTRAL, button: 'Open' };
   const [a, b] = g.runs, o = D.outcome(a, b).win, left = g.runs.map((r, i) => (D.leftText(r) ? `${i}` : '')).filter(Boolean);
-  const line = `Mistakes ${a.errors}–${b.errors} · Best combo ${a.combo}–${b.combo}`;
+  const line = `${D.outcome(a, b).by === 'errors' ? 'Decided on mistakes' : 'Mistakes'} ${a.errors}–${b.errors} · Best combo ${a.combo}–${b.combo}`;
   const gone = left.map((i) => (g.runs[i].never ? [names[i], 'didn’t start'] : [names[i], 'left']));
   return { title: `${names[0]} ${a.score} – ${b.score} ${names[1]}`, desc: [line, ...gone.map((x) => x.join(' ')), tally].filter(Boolean).join(' · '),
     big: `## ${md(names[0])} ${a.score} – ${b.score} ${md(names[1])}`, lines: [line, ...gone.map(([n, w]) => `${md(n)} ${w}`), ...(tally ? [tally] : [])], color: o ? SEAT[o > 0 ? 0 : 1] : NEUTRAL, button: 'Open' };
 }
 const drawn = (g) => ({ names: g.names, runs: g.state === 'final' ? g.runs : null });
-export const versionOf = (g) => crypto.createHash('sha256').update('1' + JSON.stringify(drawn(g))).digest('base64url').slice(0, 12); // ('1': the drawing's own)
+export const versionOf = (g) => crypto.createHash('sha256').update('2' + JSON.stringify(drawn(g))).digest('base64url').slice(0, 12); // ('2': the drawing's own)
 
 // The component embed, at most JSON_MAX bytes: lines go first, then the description.
 export function component(w, { url, image, alt, site }) {
@@ -155,7 +155,7 @@ export function duelPage(g, { base, code, round }) {
 ${json ? `<script id="discord:component-embed" type="application/json">${json}</script>\n` : ''}<script>${go}</script>
 </head><body style="margin:0;font:16px system-ui,sans-serif;background:#161512;color:#e8e6e3">
 <main style="max-width:${stay ? 760 : 400}px;margin:0 auto;padding:16px">${stay ? `<img src="${esc(pic.url)}" alt="${esc(w.title)}" width="${WIDTH}" height="${HEIGHT}" style="display:block;width:100%;height:auto">` : ''}
-<p><a style="color:#5aa7f0" href="${esc(stay ? rush : to)}">${stay ? 'Play Rush' : esc(w.title)}</a>${stay && g.open ? ` &nbsp; <a style="color:#5aa7f0" href="${esc(to)}">Duel</a>` : ''}</p></main>
+<p><a style="color:#5aa7f0" href="${esc(stay ? rush : to)}">${stay ? 'Play Rush' : esc(w.title)}</a>${stay && g.free ? ` &nbsp; <a style="color:#5aa7f0" href="${esc(to)}">Duel</a>` : ''}</p></main>
 </body></html>`;
 }
 
@@ -185,7 +185,7 @@ export function createDuelCards({ duel, base, limited, ip, draw = duelPng }) {
       try { if (g) b = picture(g, v, who); } catch (e) { console.error('duel card', e.message); }
       // (no such picture now, or too many drawn for this client: the general one, not an error)
       if (!b) return void res.writeHead(302, { ...HEAD, location: page.replace(/beta\/$/, '') + 'og.png', 'cache-control': g ? 'no-store' : kept }).end();
-      return send(200, 'image/png', b, url.searchParams.get('v') === v ? 'public, max-age=31536000, immutable' : 'public, max-age=60');
+      return send(200, 'image/png', b, url.searchParams.get('v') === v ? `public, max-age=${g.state === 'final' ? 86400 : 3600}, immutable` : 'public, max-age=60');
     }
     // (a round that is final keeps its address's card an hour: a rename is seen then)
     if (g) kept = g.state === 'final' && round ? 'public, max-age=3600' : 'public, max-age=30';

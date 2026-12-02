@@ -324,7 +324,7 @@ function result() {
   // (provisional: this player's own run and puzzles; the other's lane waits, and is filled in when it is known)
   const own = s.prov ? s.own ?? ownRun() : null, run = own ? { ...a.run, ...own, ids: undefined } : a.run, ids = own?.ids ?? s.ids ?? [];
   try { C.view.update({ runs: [run, b.run], names: ['You', nameOf(b)], ids, puzzles: puzzlesOf(ids, run), wait: !!s.prov }); } catch (e) { console.warn(e); } // (the scores and Rematch stand without it)
-  if ($('#duel-share')) $('#duel-share').disabled = !!s.prov;
+  if ($('#duel-share')) $('#duel-share').disabled = !s.card; // (until its link shows the result)
   const gone = s.phase === 'closed' || b.here === 'gone' || b.here === 'away', rb = $('#duel-rematch');
   const up = C.board && K.frameUp();
   if (!gone && !s.off) boardCheck();

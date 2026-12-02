@@ -25,7 +25,8 @@
 // another page has the seat, or says so with { dead: the page } (its lock is free: duel.js), or the page itself says it plays nothing (quit).
 // owner: the seat whose Cancel closes the lobby.
 // A round that is final (both runs over, neither only quiet: finalOf) has its card in duel_cards: the two players, and their
-// marks, best combos and timing, what its link shows (server/duel-card.js reads it with glance) after the room has gone on or is gone.
+// marks, best combos and timing, what its link shows (server/duel-card.js reads it with glance) after the room has gone on or
+// is gone; the round after it begun, it changes no more.
 // Everything in a run is the browser's word: bounded, never judged. duel_results.flags says what looks off; the duel's
 // result stands all the same, and nothing of it is shown: the run only doesn't count as a Rush run.
 import crypto from 'node:crypto';
@@ -87,7 +88,6 @@ CREATE INDEX IF NOT EXISTS duel_cards_ts ON duel_cards(ts);`);
     dropSets: db.prepare('DELETE FROM duel_sets WHERE rowid IN (SELECT rowid FROM duel_sets WHERE ts < ? ORDER BY ts LIMIT 200)'),
     dropSet: db.prepare('DELETE FROM duel_sets WHERE code = ? AND round = ?'),
     putCard: db.prepare('INSERT INTO duel_cards (code, round, ts, data) VALUES (?,?,?,?) ON CONFLICT (code, round) DO UPDATE SET data = excluded.data'),
-    card: db.prepare('SELECT round, data FROM duel_cards WHERE code = ? AND round = ?'),
     cards: db.prepare('SELECT round, data FROM duel_cards WHERE code = ? ORDER BY round'),
     dropCards: db.prepare('DELETE FROM duel_cards WHERE ts < ?'),
     moreCards: db.prepare('DELETE FROM duel_cards WHERE rowid IN (SELECT rowid FROM duel_cards ORDER BY ts DESC LIMIT -1 OFFSET ?)'),
@@ -285,15 +285,15 @@ CREATE INDEX IF NOT EXISTS duel_cards_ts ON duel_cards(ts);`);
   }
   const runOf = (x) => ({ marks: x.m, combo: x.c, over: x.o, score: ones(x.m), errors: x.m.length - ones(x.m), ...(x.n ? { never: true } : {}), ...(x.t ? { timing: x.t } : {}) });
   // A duel as anyone with its link may see it (duel-card.js): { state: 'wait' | 'on' | 'final', names, open: is there a room to go
-  // to, rounds: [the first's, the second's, draws], and final: round, runs, live: does the duel's page have this round's result }, or null. Nothing is loaded, settled or written.
+  // to, free: with a seat to take, rounds: [the first's, the second's, draws], and final: round, runs, live: does the duel's page have this round's result }, or null. Nothing is loaded, settled or written.
   function glance(code, round = null) {
     const t = now(), room = rooms.get(code) ?? read(code), here = room?.round >= 1 && finalOf(room, t) ? { round: room.round, ...cardOf(room) } : null;
-    const list = q.cards.all(code).map((r) => { try { return { round: r.round, ...JSON.parse(r.data) }; } catch { return null; } }).filter((c) => c?.p && c.r && !(here && c.round === here.round));
+    const list = q.cards.all(code).map((r) => { try { return { round: r.round, ...JSON.parse(r.data) }; } catch { return null; } }).filter((c) => c?.p && c.r && !(c.round === room?.round && (here || room.phase === 'run' || room.phase === 'done'))); // (back to life after it was final: not now)
     if (here) list.push(here);
     const idle = !room || room.phase === 'closed' || t - room.touched > IDLE_MS, open = !!room && !idle && on;
     const name = (p) => nameOf(p) ?? 'Guest';
     const tally = (p, top) => { const n = [0, 0, 0]; for (const c of list) if (c.round <= top && p.every((x, i) => sameAs(x, c.p[i]))) { const w = outcome(...c.r.map(runOf)).win; n[w > 0 ? 0 : w < 0 ? 1 : 2]++; } return n; };
-    const final = (c) => c && { state: 'final', code, open, live: here?.round === c.round, round: c.round, names: c.p.map(name), runs: c.r.map(runOf), rounds: tally(c.p, c.round) };
+    const final = (c) => c && { state: 'final', code, open, free: open && !room.seats.every(Boolean), live: here?.round === c.round, round: c.round, names: c.p.map(name), runs: c.r.map(runOf), rounds: tally(c.p, c.round) };
     if (round != null) { const c = list.find((x) => x.round === round); if (c) return final(c); if (room?.round !== round) return null; }
     if (idle || (room.phase === 'done' && here)) return final(list.at(-1)) ?? null;
     const p = room.seats.map((s) => s?.player ?? null);
@@ -334,7 +334,8 @@ CREATE INDEX IF NOT EXISTS duel_cards_ts ON duel_cards(ts);`);
     const ended = room.phase === 'done' || (room.phase === 'closed' && room.seats.every((s) => s?.run?.over)), mine = room.seats[i];
     const both = ended && (room.phase === 'closed' || !room.seats.some((s) => maybeOn(room, s.run, t)));
     if (both && mine.run.auto) { mine.run.auto = false; room.dirty = true; } // (it has seen the other's puzzles: final)
-    const out = { now: t, code: room.code, phase: room.phase, round: room.round, ep: room.ep, me: i, host: i === ownerOf(room), ...(ended && !both ? { prov: true } : {}), ...(on ? {} : { off: true }), ...(room.why ? { why: room.why } : {}),
+    const out = { now: t, code: room.code, phase: room.phase, round: room.round, ep: room.ep, me: i, host: i === ownerOf(room), ...(ended && !both ? { prov: true } : {}), ...(ended && finalOf(room, t) ? { card: true } : {}), // (card: its link shows it: glance)
+      ...(on ? {} : { off: true }), ...(room.why ? { why: room.why } : {}),
       ...(room.note ? { note: { k: room.note.k, ...(room.note.player ? { name: nameOf(room.note.player) } : {}) } } : {}),
       ...(mine.page !== page ? { elsewhere: true } : {}), ...(room.phase === 'run' ? { goAt: room.goAt } : {}) };
     out.seats = room.seats.map((s) => s && { name: nameOf(s.player), here: here(s, t), board: s.board, ready: s.ready, ...(s.run ? { run: runView(room, s.run, both, t) } : {}) });
@@ -555,13 +556,9 @@ CREATE INDEX IF NOT EXISTS duel_cards_ts ON duel_cards(ts);`);
       && b.mode === 'rush' && b.size === 6 && (b.abandoned ?? false) === false
       ? kit.keepDuel(clean, { code: room.code, round, seat: i, player: as, goAt, pausedMs: b.paused == null ? null : clean.paused }) : null;
     const answer = { id: round, ...(counted && (me ? as === me : as[0] === 'g') ? { best: counted.best, newBest: counted.newBest } : {}) };
-    if (!now_) { // an earlier round's, late: its row only
+    if (!now_) { // an earlier round's, late: its row only, never its card (it is what both players saw)
       db.prepare(`UPDATE duel_results SET over = 'done', marks = ?, score = ?, errors = ?, moves = ?, best_combo = ?, ms = ?, paused_ms = ?, puzzle_ms = ?, env = ?, build = ?, flags = ?, played_at = ?, ts = ? WHERE code = ? AND round = ? AND seat = ?`)
         .run(x.marks, ones(x.marks), x.marks.length - ones(x.marks), x.moves ?? null, x.combo, x.ms ?? null, x.paused ?? null, x.puzzleMs, x.env, x.build, x.flags || null, x.playedAt, t, room.code, round, i);
-      try { // (its card too)
-        const c = JSON.parse(q.card.get(room.code, round)?.data ?? 'null');
-        if (c?.r?.[i]) { const tm = cleanTiming(b.timing, x.marks); c.r[i] = { m: x.marks, c: x.combo, o: 'done', ...(tm ? { t: { ...tm, e: tm.e ?? endOf(tm, Infinity) } } : {}) }; q.putCard.run(room.code, round, t, JSON.stringify(c)); }
-      } catch (e) { console.error('duel card', e.message); }
       return json(res, 200, answer), true;
     }
     // Shown too, in place of "left", unless the player said they were leaving or the round was over long ago.

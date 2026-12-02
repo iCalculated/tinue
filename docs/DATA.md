@@ -60,11 +60,13 @@ go. One row per seat and round. Left or flagged duel runs are only in `duel_resu
 clock ran from go (solo: from the first move), and both players of a round had the same puzzles
 (`SELECT * FROM rush_runs WHERE duel IS NULL` for solo alone).
 
-`duel_cards` is what a finished round's link shows (`server/duel-card.js`), written when the round is final: the two
-players' keys, and each run's marks, best combo, how it ended and its timing (when each puzzle was finished, the clock and
-the combo; at most ~4 KB a round). Names are looked up when it is shown: a rename shows, a deleted account is Guest. No
-puzzle, move, address or browser is in it. Kept 365 days, and the latest 20,000 rounds. Anyone with the link sees it. A
-server from before this ignores the table. Duel codes are in no access log (`/duel/*`).
+`duel_cards` is what a finished round's link shows (`server/duel-card.js`), written when the round is final and not
+changed once the next one has begun: the two players' keys, and each run's marks, best combo, how it ended and its
+timing (when each puzzle was finished, the clock and the combo; at most ~4 KB a round). Names are looked up when it is
+shown: a rename shows, a deleted account is Guest (a picture already fetched may be kept by others with the old name:
+we say a day; Discord keeps its own). No puzzle, move, address or browser is in it. Kept 365 days, and the latest
+20,000 rounds. Anyone with the link sees it. A server from before this ignores the table. Duel codes are in no access
+log (`/duel/*`).
 
 ## Other collections we looked at (and don't publish)
 

@@ -898,10 +898,15 @@ function logLine(line) {
 
 // A duel's code lets its holder take the empty seat: it is in no log (the route's shape only, however the path is written).
 function logUrl(u) {
-  let p = u;
-  try { p = decodeURIComponent(u); } catch { p = u.replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))); }
+  // a route of the API's is named as what it is, whatever else is written into the request (only a code there is blanked)
+  const blank = (s) => s.replace(/(duel(?:[\/\\;]|%2f|%5c|%3b)+)[\w-]{16}/gi, '$1*');
+  let url = null;
+  try { url = new URL(u, 'http://x'); } catch {}
+  if (url && /^\/(?:api|p)(?:\/|$)/.test(url.pathname)) return blank(url.pathname + url.search);
+  let p = u.split(/[?#]/)[0];
+  for (let i = 0; i < 3; i++) p = p.replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
   p = p.replace(/\\/g, '/');
-  return /^(?!\/api\/rush\/duel(?:\/result)?(?:[?#]|$)).*\/duel(?:[\/;]|$)/is.test(p) ? (/^\/beta\//i.test(p) ? '/beta' : '') + '/duel/*' : u;
+  return (url && isDuelPath(url.pathname)) || /\/duel(?:[\/;]|$)/i.test(p) ? (/^\/beta\//i.test(p) ? '/beta' : '') + '/duel/*' : blank(u);
 }
 
 // A malformed request must never take the process down.
