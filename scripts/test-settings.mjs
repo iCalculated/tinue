@@ -175,7 +175,7 @@ test('the settings: the board\'s theme and look, Confirm moves and Sound, on the
   for (const gone of ['set-board', 'set-confirm', 'set-arrows', 'set-sound', 'settings-note', 'set-all', 'class="settings"']) { assert.ok(!html.includes(gone), gone); assert.ok(!app.includes(gone), gone); }
   const css = fs.readFileSync(root + 'public/style.css', 'utf8');
   assert.doesNotMatch(css, /^\.settings[ .{]|\.set-head|\.set-all/m, 'no CSS left for the block');
-  assert.match(app, /const CTL = \{\n {2}confirm: [^\n]*\n {2}sound: [^\n]*\n\};/);
+  assert.match(app, /const CTL = \{\n {2}confirm: [^\n]*\n {2}sound: [^\n]*\n {2}zen: [^\n]*\n\};/);
   // Confirm moves says what confirms on PTN Ninja's board (its taps stay in its frame: no second tap)
   assert.match(app, /sel\('confirm', 'Confirm moves', 'A move waits until you press Confirm or Enter\.'\)/);
 });

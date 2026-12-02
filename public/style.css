@@ -415,6 +415,30 @@ table.t.hist tr.day th { background: var(--bg3); color: var(--fg); padding: 5px 
   .moves .eng .pvm, .moves .eng .pvline { min-height: 32px; }
 }
 
+/* ---------- zen mode (app.js setZen: html.zen only while a board is played on) ---------- */
+/* What goes keeps its room (the header's strip, the panels' heights, moved below what stays), so neither the board nor the
+   page's height, scroll or scrollbar changes. Errors, notices, the update bar and the result card stay. */
+.zen-exit.zen-exit { display: none; }
+.zen .top { position: relative; background: none; border-color: transparent; }
+.zen .top > :not(.zen-exit), .zen .credits, .zen :is(#session, #info, .controls, #rush-strip), .zen #view-puzzle .delta { visibility: hidden; }
+.zen .side > :is(#session, #info, .controls) { order: 1; }
+.zen .zen-exit.zen-exit { display: inline-flex; position: absolute; top: 0; right: 8px; min-height: 44px; padding: 0 8px; font-size: var(--fs-sm); transition: opacity .15s; }
+@media (hover: hover) and (pointer: fine) { .zen .top:not(:hover) .zen-exit:not(:focus-visible) { opacity: 0; } }
+/* the move list comes with the analysis, after the puzzle; before it, only the steps, where they lead back or to PTN Ninja */
+.zen .puzzle-page:not(.analysis) .moves { background: none; box-shadow: none; }
+.zen .puzzle-page:not(.analysis, .peek, .missed) .moves, .zen .puzzle-page:not(.analysis) .moves > :not(.nav) { visibility: hidden; }
+.zen .puzzle-page:not(.analysis) .moves > :not(.nav) { order: 1; }
+.zen .puzzle-page:not(.analysis) .moves .nav { margin-top: 0; padding-top: 0; border-top: 0; }
+/* the dock's link to PTN Ninja, for the info panel's */
+html:not(.zen) .moves .nav .zen-only { display: none; }
+/* touch: no room kept under the board (nothing there moves it; no scrollbar) */
+@media (pointer: coarse) {
+  .zen .credits, .zen :is(#session, #info, .controls, #rush-strip) { display: none; }
+  .zen .puzzle-page:not(.analysis, .peek, .missed) .moves { height: 0; padding: 0; overflow: hidden; }
+  .zen .puzzle-page:not(.analysis) .moves > * { flex: none; }
+}
+@media (prefers-reduced-motion: reduce) { .zen .zen-exit.zen-exit { transition: none; } }
+
 /* ---------- Rush (public/rush.js): start, run and end screens ---------- */
 /* one motion vocabulary: --rush-fast for what appears (the result mark), --rush-base for what changes (the stone's
    swell, the combo bar, the pop, the clock's tint, the board dimming at the end), always --rush-ease, except the combo

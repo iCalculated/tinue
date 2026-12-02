@@ -475,7 +475,7 @@ export function createAnalysis(d) {
       mv.innerHTML = docked
         ? `${list}<div class="dock ana-dock">${bar}<div class="dock-res ana-res"><span class="ana-head"></span><p class="ana-st"></p><button class="primary" data-act="next">Next puzzle</button></div>`
           + `<div class="eng-slot"><div class="eng ana docked">${rows}${say}</div></div><div class="ana-tape"><div class="ana-strip"></div>${backB.replace('Back to the solution', 'Solution')}</div>`
-          + `<div class="nav">${STEPS}${SWITCH}${THREATS}Threats</button></div></div>`
+          + `<div class="nav">${STEPS}${SWITCH}${THREATS}Threats</button><a class="navlink zen-only" data-ninja target="_blank" rel="noopener" title="Open this line in PTN Ninja" aria-label="Open this line in PTN Ninja">↗</a></div></div>`
         : `<div class="eng-slot"><div class="eng ana"><div class="ana-h">${SWITCH}<span class="ana-vd"><b class="vd"></b><small class="vds"></small></span><span class="ana-src"></span>${THREATS}Threats</button><i class="ana-prog"></i></div>${bar}${rows}${say}</div></div>`
           + `${list}<p class="threat ana-thr"></p><div class="nav">${STEPS}<a class="navlink" data-ninja target="_blank" rel="noopener" title="Open this line in PTN Ninja" aria-label="Open this line in PTN Ninja">↗</a>${backB}</div>`;
       const wrap = $('#board-wrap'), gauge = Object.assign(document.createElement('div'), { className: 'ana-gauge', innerHTML: '<i class="d"></i><i class="w"></i>' }), ov = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -795,7 +795,7 @@ export function createAnalysis(d) {
   // (Enter again steps further along: line 1's first move, or Forward until there is one)
   function toFirst() { const b = ui.rows[0].pv[0]; if (!b.hidden) b.focus(STAY); else { document.querySelector('#moves [data-step="next"]')?.focus(STAY); park = true; } }
   const KEYS = [['← →', 'a move back or forward (Shift: half a move)'], ['↑ ↓', 'the first position, the last'], ['l', 'engine on or off'], ['Space', 'play the engine’s best move'], ['x', 'the opponent’s road threats'],
-    ['f', 'turn the board'], ['n', 'next puzzle'], ['Esc', 'back to the solution']];
+    ['f', 'turn the board'], ['n', 'next puzzle'], ['z', 'zen mode'], ['Esc', 'back to the solution']];
   function help() {
     let dlg = $('.ana-keys');
     if (!dlg) {

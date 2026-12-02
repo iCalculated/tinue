@@ -22,6 +22,8 @@ for (const l of document.querySelectorAll('link[rel="apple-touch-icon"], link[re
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="board.css">
 <link rel="stylesheet" href="style.css">
+<script>/* zen mode (app.js setZen), before anything is drawn; not on the pages without a board */
+try { if (localStorage.getItem('tinue.zen') === 'true' && !/\/(me|leaderboard|rush|settings|sounds)(\/|$)/.test(location.hash.length > 1 ? location.hash : location.pathname)) document.documentElement.classList.add('zen'); } catch (e) {}</script>
 <style>.booting main, .booting .credits { visibility: hidden; }</style>
 <script>setTimeout(() => document.documentElement.classList.remove("booting"), 2000);</script>
 <meta name="googlebot" content="noindex"><meta name="bingbot" content="noindex">

@@ -166,7 +166,7 @@ test('the Settings page: reached from the account menu, the claim popover and th
   // the page's rows: the board's theme and look, Confirm moves, Sound (no Board: PTN Ninja is the only board, 2026-11-22;
   // Engine arrows is no setting: Sasha, 2026-11-21)
   const rows = [...page.matchAll(/sel\('([a-z]+)'|<label for="st-([a-z-]+)">/g)].map((m) => m[1] || m[2]);
-  assert.deepEqual(rows.filter((r) => r !== 'k'), ['ninja-theme', 'ninja', 'confirm', 'sound']);
+  assert.deepEqual(rows.filter((r) => r !== 'k'), ['ninja-theme', 'ninja', 'confirm', 'zen', 'sound']);
   assert.match(page, /<label for="st-ninja-theme">Board theme<\/label>/); assert.match(page, /<label for="st-ninja">Board look<\/label>/);
   assert.doesNotMatch(page, /PTN Ninja theme|PTN Ninja look|tinue’s own|sel\('board'/);
   assert.doesNotMatch(page, /arrows/i);

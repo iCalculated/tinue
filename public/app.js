@@ -2309,12 +2309,14 @@ const showNote = () => {
 const CTL = {
   confirm: { opts: [['off', 'Off'], ['on', 'On']], show: () => (confirmOn(prefs) ? 'on' : 'off'), read: (v) => v === 'on' },
   sound: { opts: [['off', 'Off'], ['light', 'Light'], ['thunk', 'Thunk'], ['deep', 'Deep']], show: () => soundOf(prefs), read: (v) => soundOf({ sound: v }) },
+  zen: { opts: [['off', 'Off'], ['on', 'On']], show: () => (zen ? 'on' : 'off'), read: (v) => v === 'on' },
 };
 function showSettings() {
   for (const [k, c] of Object.entries(CTL)) { const el = $('#st-' + k); if (el) el.value = c.show(); }
   renderLookField(); showNote(); renderSyncStatus();
 }
 function setSetting(key, value, from = 'here') {
+  if (key === 'zen') return setZen(value);
   const was = prefs[key];
   if (key === 'ninja' && !value) delete prefs.ninja; else prefs[key] = value;
   if (from !== 'tab') {
@@ -2341,6 +2343,38 @@ function setSetting(key, value, from = 'here') {
   if (from === 'here') pushSettings();
   return true;
 }
+
+// ---- zen mode ----
+// Everything but the board and what playing needs goes while a board is played on (the puzzle page, a Rush, Streak or duel
+// run): style.css html.zen, which keeps every hidden thing's room, so the board stays put. This device's own ('tinue.zen'):
+// a key flips it, and a phone and a desktop differ. index.html sets the class before the first paint.
+let zen = store.get('zen', false) === true, zenKeyAt = -1e9;
+const boardOn = () => !$('#view-puzzle').classList.contains('hidden') || !!document.querySelector('#view-rush:not(.hidden) #rush-run:not(.hidden)');
+const applyZen = () => document.documentElement.classList.toggle('zen', zen && boardOn());
+function setZen(on, from = 'settings') {
+  zen = on;
+  if (from !== 'tab') { store.set('zen', on); unsaved = store.get('zen', false) !== on; } // (not kept: on for this visit, and Settings says so)
+  applyZen();
+  if (from === 'play') zenSay.textContent = `Zen mode ${on ? 'on' : 'off'}`;
+  showSettings();
+}
+const zenSay = Object.assign(document.createElement('div'), { id: 'zen-live', className: 'sr-only' });
+zenSay.setAttribute('role', 'status');
+document.body.append(zenSay);
+const zenExit = Object.assign(document.createElement('button'), { type: 'button', className: 'link zen-exit', innerHTML: 'Zen mode <span aria-hidden="true">×</span>', onclick: () => setZen(false, 'play') });
+zenExit.setAttribute('aria-label', 'Exit zen mode');
+$('header.top')?.append(zenExit);
+window.addEventListener('tinue:section', applyZen); // (rush.js: a run starts or ends)
+window.addEventListener('storage', (e) => { if (e.key === 'tinue.zen') setZen(e.newValue === 'true', 'tab'); });
+window.addEventListener('keydown', (e) => {
+  if (!/^z$/i.test(e.key) || e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  // (a key held in PTN Ninja's frame comes through as many keys, none marked a repeat: ninja.js UNHANDLED_KEY)
+  const held = !e.isTrusted && performance.now() - zenKeyAt < 550;
+  if (!e.isTrusted) zenKeyAt = performance.now();
+  if (held || !boardOn() || e.target?.closest?.('input, select, textarea, [contenteditable]') || document.querySelector('dialog[open]')) return;
+  e.preventDefault();
+  setZen(!zen, 'play');
+});
 
 // ---- settings saved to the account (prefsync.js) ----
 // Only for a named account (a guest or a signed-out player keeps them on this device, as before). A change here posts
@@ -2435,6 +2469,7 @@ function settingsPage() {
             <button type="submit" id="st-ninja-use">Use</button><button type="button" id="st-ninja-clear">Clear</button></form>
           <p class="set-desc" id="st-ninja-d"></p><p class="set-desc set-msg" id="st-ninja-msg" aria-live="polite"></p></div></div>
         ${sel('confirm', 'Confirm moves', 'A move waits until you press Confirm or Enter.')}
+        ${sel('zen', 'Zen mode', 'Only the board while you play. Key: z. This device only.')}
         ${sel('sound', 'Sound', '', window.TINUE_BETA ? '<p class="set-desc"><a href="#/sounds" id="sound-lab-link">Sound lab</a></p>' : '')}
       </div>`;
     for (const k of Object.keys(CTL)) {
@@ -2582,6 +2617,7 @@ function show(id) {
   if (id !== 'view-puzzle') pendingEvent({ type: 'leave' });
   for (const v of ['view-puzzle', ...Object.keys(TITLES)]) $('#' + v)?.classList.toggle('hidden', v !== id);
   setTitle();
+  applyZen();
   fitDock(); // the dock (and the room reserved for it) belongs to the puzzle page only
   syncClock(); // another page pauses the puzzle's solve-time clock
   for (const a of document.querySelectorAll('[data-nav]')) a.classList.toggle('on', a.getAttribute('href') === (location.hash.replace(/^(#\/[a-z]*).*$/, '$1') || '#/').replace('#/puzzle', '#/'));

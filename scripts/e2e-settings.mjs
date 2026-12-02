@@ -208,7 +208,7 @@ try {
   assert.equal(await ev(`document.title`), 'Settings — tinue');
   // every setting there, each labelled and described; no Board row; the board's theme and look always usable
   const items = await ev(`[...document.querySelectorAll('#view-settings .set-item label')].map((l) => l.textContent + ':' + (document.getElementById(l.htmlFor)?.id || ''))`);
-  assert.deepEqual(items, ['Board theme:st-ninja-theme', 'Board look:st-ninja', 'Confirm moves:st-confirm', 'Sound:st-sound']);
+  assert.deepEqual(items, ['Board theme:st-ninja-theme', 'Board look:st-ninja', 'Confirm moves:st-confirm', 'Zen mode:st-zen', 'Sound:st-sound']);
   await noBetaRows('the Settings page');
   assert.equal(await ev(`!!document.querySelector('#st-board')`), false, 'no Board row');
   assert.equal(await ev(`document.querySelector('#st-ninja').disabled || document.querySelector('#st-ninja-theme').disabled`), false, 'the theme and look usable');

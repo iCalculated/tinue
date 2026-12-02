@@ -116,7 +116,7 @@ function build() {
   // timing data (R.openMove…): the first input toward a move, the input kind, a page hidden or unfocused mid-puzzle,
   // and a run left unfinished (posted as abandoned)
   $('#rush-board').addEventListener('pointerdown', (e) => { if (!st?.cur || st.ended) return; st.inputs.add(e.pointerType === 'mouse' ? 'mouse' : 'touch'); R.touchMove(st.cur, performance.now()); }, true);
-  window.addEventListener('keydown', (e) => { if (st?.cur && !st.ended && !view.classList.contains('hidden') && (e.key.length === 1 || e.key === 'Enter') && !e.target?.closest?.('input, select, textarea')) R.touchMove(st.cur, performance.now()); }, true);
+  window.addEventListener('keydown', (e) => { if (st?.cur && !st.ended && !view.classList.contains('hidden') && (e.key.length === 1 || e.key === 'Enter') && !/^z$/i.test(e.key) && !e.target?.closest?.('input, select, textarea')) R.touchMove(st.cur, performance.now()); }, true);
   const away = () => { if (st?.cur && !st.ended) st.cur.hidden = true; };
   window.addEventListener('blur', () => setTimeout(() => frameBlur(away)));
   document.addEventListener('visibilitychange', () => { if (document.hidden) { away(); snapshot(st); } else unsnapshot(st); });
@@ -168,7 +168,7 @@ function boardMissing() {
   board.whenUp().then(() => { if (g === gen && !(st && !st.ended) && err.isConnected && err.classList.contains('board')) { err.textContent = ''; err.classList.remove('board'); } });
 }
 
-const section = (id) => { for (const s of ['rush-start', 'rush-run', 'rush-end', ...(DUEL ? ['rush-duel'] : [])]) $('#' + s).classList.toggle('hidden', s !== id); };
+const section = (id) => { for (const s of ['rush-start', 'rush-run', 'rush-end', ...(DUEL ? ['rush-duel'] : [])]) $('#' + s).classList.toggle('hidden', s !== id); window.dispatchEvent?.(new Event('tinue:section')); }; // (app.js zen)
 
 // ---------- start screen ----------
 export async function enter({ frame: f = null, arg = '', app = '/' } = {}) {
