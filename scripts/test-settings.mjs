@@ -143,7 +143,7 @@ test('a held move when the puzzle changes, a play-out ends, a check settles it, 
     assert.deepEqual(run(false, null), [], 'before the first puzzle (the held-move code may not have run yet)');
   }
   // any tap outside the confirm bar cancels, #board's own edge included (PTN Ninja's taps stay in its frame)
-  assert.match(app, /if \(!pend \|\| e\.target\.closest\?\.\('#confirm-bar'\)\) return;/);
+  assert.match(app, /if \(!pend \|\| e\.target\.closest\?\.\('#confirm-bar, \.zen-exit'\)\) return;/);
   assert.match(app, /if \(id !== 'view-puzzle'\) pendingEvent\(\{ type: 'leave' \}\);/);
   assert.match(app, /if \(pend\) pendingEvent\(\{ type: 'phase', key: S === pend\.s \? phaseKey\(S\) : null \}\);/);
   assert.match(app, /board\.forget\(\);[^\n]*\n {2}dropPending\(\);/, 'start(): a new puzzle drops it');

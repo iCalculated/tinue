@@ -159,7 +159,7 @@ const load = async (at, prefs = null) => {
 const S = 'window.__e2e.S()';
 // (and past the first moments of a new puzzle, when its board takes no move: busy.js 'board')
 const ready = `${S} && !${S}.placeholder && ${S}.t0 != null && !${S}.busy && ${S}.status === 'play' && performance.now() - ${S}.born > 900`;
-const links = () => ev(`[...document.querySelectorAll('a[data-ninja]')].map((a) => ({ where: a.closest('.nav') ? (a.closest('.dock') ? 'dock' : 'nav') : a.closest('#info') ? 'info' : 'other', href: a.getAttribute('href'), text: a.textContent, target: a.target, rel: a.rel, shown: !!a.getClientRects().length }))`);
+const links = () => ev(`[...document.querySelectorAll('a[data-ninja]:not(.zen-only)')].map((a) => ({ where: a.closest('.nav') ? (a.closest('.dock') ? 'dock' : 'nav') : a.closest('#info') ? 'info' : 'other', href: a.getAttribute('href'), text: a.textContent, target: a.target, rel: a.rel, shown: !!a.getClientRects().length }))`); // (.zen-only: zen mode's, e2e-zen.mjs)
 const noLink = async (where) => { assert.deepEqual(await links(), [], where + ': no PTN Ninja link'); };
 const statusIs = (s) => ev(`${S}.status`).then((v) => assert.equal(v, s));
 // While the puzzle is on, every 50 ms: the ↗ must never be in the page (sampled across the moves and replies; the
