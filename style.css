@@ -651,6 +651,7 @@ table.t.hist tr.day th { background: var(--bg3); color: var(--fg); padding: 5px 
 .duel-read b { color: var(--fg-hi); font-weight: 600; }
 .duel-lane { position: relative; height: 44px; background: var(--lane); cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 /* (a block is as wide as the time spent on it; duel-rules.js layout keeps the thin ones visible, none over another) */
+.duel-lane.wait { cursor: default; display: grid; place-items: center; color: var(--muted); font-size: var(--fs-sm); }
 .duel-lane i { position: absolute; top: 0; bottom: 0; background: var(--c); }
 .duel-lane .s0 { background: color-mix(in srgb, var(--c) 34%, var(--lane)); }
 .duel-lane .s1 { background: color-mix(in srgb, var(--c) 51%, var(--lane)); }
@@ -676,6 +677,7 @@ table.t.hist tr.day th { background: var(--bg3); color: var(--fg); padding: 5px 
 .duel-pop-txt { flex: 1; min-width: 0; display: grid; gap: 4px; align-content: start; }
 .duel-pop button { margin-top: 6px; border-radius: 0; }
 .duel-pop .tb-lab { font-size: 8px; width: auto; height: auto; line-height: 1; padding: 1px 2px; }
+.duel-res .rush-dlg-body .rush-pic { max-width: min(100%, calc(100dvh - 400px)); } /* (two players' rows over it) */
 .duel-res .rush-card, .duel-res .rush-card .rush-res, .duel-res .rush-pic, .duel-res .rush-dlg { border-radius: 0; }
 .duel-res .rush-card { contain-intrinsic-size: auto 290px; }
 .duel-res .rush-card.sel { outline: 2px solid var(--fg-hi); }
