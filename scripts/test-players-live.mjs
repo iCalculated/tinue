@@ -10,6 +10,8 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { createDuel } from '../server/duel.js';
+import { rushStats } from './players-live/rush-stats.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(HERE, 'players-live', 'server.mjs');
@@ -314,6 +316,53 @@ try {
   assert.ok(!many.runs.some((r) => r.id === r1) && many.runs.every((r) => r.pz.length === 2 && r.mv.length === 2), 'older runs drop out whole, the rest arrive whole');
   assert.equal(many.players.find((p) => p.player === 'beta').rush.runs, 210);
   assert.equal(many.players.find((p) => p.player === 'delta').rush.best, 2, 'a player whose runs all dropped out is still listed');
+  // every run travels as a compact row, the 16 outside the 200 too; no duel column yet (an older database)
+  assert.equal(many.all.length, 216); assert.ok(many.runs.every((r) => r.duel === null));
+  const rowOf = (d, id) => { const x = d.all.find((y) => y[6] === id); return [d.players[x[1]].player, ...x.slice(2, 6)]; };
+  assert.deepEqual(rowOf(many, r1), ['delta', 0, 4, 13850, 2], 'finished puzzles, and 4 × 3.5 s less 150 ms of engine pause');
+  assert.deepEqual(rowOf(many, r1 + 1).slice(1), [0, 9, 35000, 9], 'left early: its finished puzzles, the one it was left on out, its time in');
+  rtag = (await get(port, '/rush.json')).headers.etag;
+  // a puzzle of a run that travels only as a compact row: the stamp covers what it adds up
+  await rchanged('an old run\'s puzzle time', 'UPDATE rush_puzzles SET ms = 9e9 WHERE run_id = ? AND pos = 0', [r1], (d) => assert.deepEqual(rowOf(d, r1).slice(1), [0, 4, 600e3 + 3 * 3500 - 150, 2], 'one puzzle counts ten minutes at most'));
+  await rchanged('an old run\'s skipped puzzle', 'UPDATE rush_puzzles SET skipped = 1, ms = -5 WHERE run_id = ? AND pos = 0', [r1], (d) => assert.deepEqual(rowOf(d, r1).slice(1, 4), [0, 3, 3 * 3500 - 150]));
+  // duels: rush_runs.duel, and duel_results as server/duel.js makes it (its own schema)
+  w.exec('ALTER TABLE rush_runs ADD COLUMN duel TEXT');
+  createDuel(w, { kit: { key: 'k', resolve: (p) => ({ key: p }) } }).stop();
+  const DR = w.prepare('INSERT INTO duel_results (code, round, seat, player, score, errors, over, marks, puzzle_ms, paused_ms, flags, played_at, ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
+  const duelRun = (code, round, seat, o) => { const id = addRun(o); w.prepare('UPDATE rush_runs SET duel = ? WHERE id = ?').run(`${code}/${round}/${seat}`, id); DR.run(code, round, seat, o.user ? 'u' + o.user : 'g' + o.gid, o.score, 1, 'done', '1110', null, null, null, ts, ts); return id; };
+  const CODE = 'ROOMSECRET-_0001', CODE2 = 'ROOMSECRET-_0002';
+  const a1 = duelRun(CODE, 1, 0, { user: 1, score: 3 }), a2 = duelRun(CODE, 1, 1, { user: 2, score: 5 }), b1 = duelRun(CODE, 2, 1, { gid: 'lonelygidSECRETTAIL', score: 4 });
+  DR.run(CODE, 2, 0, 'u1', 2, 1, 'left', '110', null, null, null, null, (ts += 1000));            // left: three puzzles, no times
+  const c1 = duelRun(CODE2, 1, 0, { user: 2, score: 1, n: 2 });
+  DR.run(CODE2, 1, 1, 'gonlyduelSECRETTAIL', 2, 0, 'left', '11', '[4000,700000]', 1000, null, ts, ts); // left, with times
+  DR.run(CODE2, 2, 0, 'u2', 40, 0, 'done', '1'.repeat(40), null, null, 'fast', ts, ts);           // flagged: not counted
+  DR.run(CODE2, 2, 1, 'u1', 0, 0, 'left', '', null, null, null, null, ts);                        // never begun
+  const dueled = json(await get(port, '/rush.json')), byRun = (id) => dueled.runs.find((r) => r.id === id);
+  assert.equal(dueled.total, 220); assert.equal(dueled.all.length, 222, 'a duel run counts once: its Rush run, else its duel result');
+  assert.deepEqual(byRun(a1).duel.slice(1), ['beta', 'account', 5, 0]); assert.deepEqual(byRun(a2).duel.slice(1), ['delta', 'account', 3, 0]);
+  assert.equal(byRun(a1).duel[0], byRun(a2).duel[0], 'the two runs of a round share a pair'); assert.ok(Number.isInteger(byRun(a1).duel[0]));
+  assert.notEqual(byRun(a1).duel[0], byRun(b1).duel[0], 'another round is another pair');
+  assert.deepEqual(byRun(b1).duel.slice(1), ['delta', 'account', 2, 1], 'the one who left, with their score'); assert.equal(byRun(b1).player, 'guest lonelygi');
+  assert.deepEqual(byRun(c1).duel.slice(1), ['guest onlyduel', 'guest', 2, 1]);
+  assert.deepEqual(dueled.all.filter((x) => x[2] === 3).map((x) => [dueled.players[x[1]].player, ...x.slice(3)]), [['delta', 3, 0, 2, -byRun(b1).duel[0]], ['guest onlyduel', 2, 603000, 2, -byRun(c1).duel[0]]], 'a left one carries its pair, so the page can name the opponent');
+  assert.equal(dueled.all.filter((x) => x[2] === 2).length, 4);
+  assert.ok(!/ROOMSECRET|SECRETTAIL|SENTINEL/.test(JSON.stringify(dueled)), 'no room code, no whole gid');
+  assert.equal(dueled.players.find((p) => p.player === 'delta').duels, 1);
+  rtag = (await get(port, '/rush.json')).headers.etag;
+  await rchanged('a left duel\'s marks', "UPDATE duel_results SET marks = '11000' WHERE code = ? AND round = 2 AND seat = 0", [CODE], (d) => assert.equal(d.all.find((x) => x[2] === 3)[3], 5));
+  await rchanged('a duel result that came in late', "UPDATE duel_results SET over = 'done', score = 9 WHERE code = ? AND round = 2 AND seat = 0", [CODE], (d) => assert.deepEqual(d.runs.find((r) => r.id === b1).duel.slice(3), [9, 0]));
+  await rchanged('a run no longer a duel', 'UPDATE rush_runs SET duel = NULL WHERE id = ?', [a1], (d) => assert.equal(d.runs.find((r) => r.id === a1).duel, null));
+  { // tables with only the columns Rush began with: what is missing is NULL; no duel_results
+    const old = new DatabaseSync(':memory:');
+    old.exec(`CREATE TABLE rush_runs (id INTEGER PRIMARY KEY, user_id INTEGER, gid TEXT, mode TEXT, score INTEGER, moves INTEGER, errors INTEGER, best_combo INTEGER, ms INTEGER, user_rating REAL, ts INTEGER);
+      CREATE TABLE rush_puzzles (run_id INTEGER, pos INTEGER, puzzle_id TEXT, solved INTEGER, skipped INTEGER, ms INTEGER, wrong TEXT, clock_ms INTEGER, combo INTEGER, puzzle_rating REAL);
+      CREATE TABLE rush_moves (run_id INTEGER, pos INTEGER, n INTEGER, first_ms INTEGER, ms INTEGER, held_ms INTEGER, weight INTEGER, correct INTEGER);
+      CREATE TABLE rush_playouts (run_id INTEGER, pos INTEGER, n INTEGER, proven INTEGER, cap INTEGER, ending TEXT, paused_ms INTEGER, moves TEXT);
+      INSERT INTO rush_runs VALUES (1, 1, NULL, 'rush', 1, 1, 0, 1, 5000, 1500, 1000); INSERT INTO rush_puzzles VALUES (1, 0, 'p0', 1, 0, 4000, NULL, 1, 1, 1500);`);
+    const o = rushStats(old, new Map([[1, { id: 1, name: 'x' }]]));
+    assert.deepEqual([o.all, o.runs.length, o.runs[0].duel], [[[1000, 0, 0, 1, 4000, 1, 1]], 1, null]);
+    old.close();
+  }
   for (const [m, target, ok] of [['HEAD', '/rush.json', 200], ['POST', '/rush.json', 405], ['GET', '/rush.json?x=%zz', 200]]) assert.equal((await get(port, target, '', m)).status, ok, `${m} ${target}`);
   assert.equal(srv.proc.exitCode, null);
 } finally { srv.proc.kill(); }
@@ -492,6 +541,23 @@ try {
     process.env.TZ = 'America/Sao_Paulo'; // put forward at midnight: the day starts at 01:00
     const sp = PF.days([row(new Date(2018, 10, 2, 9)), row(new Date(2018, 10, 4, 1, 30)), row(new Date(2018, 10, 4, 9))], +new Date(2018, 10, 5, 9));
     assert.deepEqual(sp.past.map((d) => (d.t1 - d.t0) / H), [24, 23]); assert.deepEqual(sp.past[1].attempts.c.map((c) => c / H), [1.5, 9]);
+    { // every puzzle and the time played: attempts and runs in one line, the solved share the attempts' alone
+      process.env.TZ = 'America/Los_Angeles';
+      const at = (player, t, win, ms, kind = 'guest') => ({ player, kind, t, win, ms, n: 7 });
+      const tr = [at('a', day(1, 9), 1, 1000), at('a', day(2, 9), 1, 1000), at('a', day(3, 9), 1, 1000), at('a', day(9, 9), 1, 20e3), at('b', day(9, 10), 0, 9e9), at('a', day(9, 11), 0, null)];
+      const rush = { players: [{ player: 'a', kind: 'guest' }, { player: 'r', kind: 'account' }],
+        all: [[day(3, 20), 1, 0, 12, 180e3, 11, 1], [day(9, 8), 1, 2, 10, 170e3, 9, 2], [day(9, 9, 30), 0, 3, 4, 0, 3, 0], [day(9, 18), 1, 0, 99, 1e6, 99, 3]] };
+      const fd = PF.feed(tr, rush);
+      assert.deepEqual(fd.items.map((x) => x.t), [...fd.items.map((x) => x.t)].sort((x, y) => x - y)); assert.equal(fd.items.length, 10);
+      assert.equal(fd.firsts.get('r'), day(3, 20), 'someone who only plays Rush is a player'); assert.equal(fd.last.get('a').t, day(9, 11)); assert.equal(fd.time.get('b'), 600e3, 'ten minutes a puzzle at most');
+      const mm = PF.days(fd.items, day(9, 12)), v = (k) => PF.at(mm, k, mm.clock).value;
+      assert.equal(v('puzzles'), 3 + 10 + 4); assert.equal(v('time'), 20e3 + 600e3 + 170e3); assert.equal(v('attempts'), 3); assert.equal(v('solved'), 1 / 3); assert.equal(v('players'), 3); assert.equal(v('fresh'), 1);
+      // every day counts for every figure, the ones before Rush too
+      assert.equal(mm.past.length, 7); assert.deepEqual(PF.KEYS.map((k) => PF.at(mm, k, 12 * H).days), [7, 7, 2, 7, 7]);
+      assert.equal(PF.hist(mm, 'puzzles', 12 * H, 10, 1).n[0], 5); assert.equal(PF.hist(mm, 'puzzles', 23 * H, 20, 1).n[13], 1, 'a past day\'s runs are in its figure');
+      assert.deepEqual(PF.feed([], null).items, []); assert.deepEqual(PF.feed([], { players: [], all: [[1, 0, 0, 1, 1, 1, 1]] }).items, []);
+      assert.ok(PF.top(mm, 'time') >= 790e3); assert.equal(PF.binWidth('time', 3 * H, H), H / 5);
+    }
     // 20k rows over 400 days, quickly
     process.env.TZ = 'America/Los_Angeles';
     const many = []; for (let i = 0; i < 20000; i++) many.push(row(day(1) - 400 * 864e5 + i * 400 * 864 * 5 - 0, `p${i % 300}`, i % 2));
@@ -499,6 +565,10 @@ try {
     assert.ok(performance.now() - began < 1000, 'quick on 20k rows'); assert.ok(big.past.length >= 399);
     assert.equal(deep(PF.days(rows, day(9, 12))), deep(m), 'pure');
   } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
+  // a duel's other run, a grey guest's too: as heavy as the lit run, on a halo, the rest further down; focus kept across redraws
+  assert.match(html, /\.run\.on path, \.ru \.run\.mate path \{ stroke: var\(--c, var\(--muted\)\); stroke-width: 3/); assert.match(html, /\.run\.mate path\.halo \{ display: inline/);
+  assert.equal(html.split('...runPath(pts)').length - 1, 2); assert.match(html, /toggle\('two'/); assert.match(html, /held\) \$\('#ru-runline \.who-link'\)/);
+  assert.match(html, /trainer, \$\{td\.n - td\.tr\} Rush/); assert.match(html, /tp-rduel/); assert.match(html, /class: `run[^`]*duel/);
   assert.doesNotMatch(html, /innerHTML|insertAdjacentHTML|outerHTML|<script[^>]+src=/, 'textContent only, one inline script');
 }
 

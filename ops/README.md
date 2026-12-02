@@ -10,7 +10,7 @@ the players page on 8792. The old names, `tinue-api.shydrie.xyz` (kept for open 
 |---|---|
 | `provision.sh` | Ubuntu 26.04, as root, any number of times: packages, node (pinned tarball), Caddy, accounts, ssh, firewall, units |
 | `cloudflare-ranges.txt` | the one list of Cloudflare's ranges, for Caddy and the firewall; a weekly unit fails if Cloudflare's differs |
-| `Caddyfile`, `caddy/`, `site.sh`, `upstream.sh` | the proxy; which names are served; whether they go to node or to the gate |
+| `Caddyfile`, `caddy/`, `site.sh`, `upstream.sh` | the proxy; which names are served; whether they go to node or to the gate. On `tinue.me`, `/duel/*` and `/beta/duel/*` (a duel's link, for chat apps) go there too, not to the page. The server first, then `sudo sh /srv/tinue/ops/site.sh api.tinue.me` and `tinue.me`, then the page: its links lead there |
 | `gate.mjs`, `gate-ctl.sh` | holds requests while the writer changes; in the path only during a move |
 | `backup.mjs` | every 10 minutes, in `/var/lib/tinue-backup`; `--verify` is the restore drill; `sudo sh /srv/tinue/ops/move/ovh.sh restore FILE` puts one in place (node stops for seconds) |
 | `build-syntaks.sh`, `tei-smoke.mjs` | the engine, built on the host |

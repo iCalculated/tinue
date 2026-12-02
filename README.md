@@ -303,5 +303,5 @@ first and Placement only are our own.
 
 ## License
 
-GPL-3.0-or-later (`LICENSE`). Bundled: Tiltak (GPL-3.0, `public/tiltak/NOTICE`), Syntaks and the cnet023 net
+GPL-3.0-or-later (`LICENSE`). Bundled: Tiltak (GPL-3.0, `public/tiltak/NOTICE`), Open Sans Bold's outlines (OFL 1.1, `server/font/OFL.txt`), Syntaks and the cnet023 net
 (`public/syntaks/NOTICE.txt`), lz-string (MIT, `public/vendor/`).

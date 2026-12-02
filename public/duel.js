@@ -309,10 +309,11 @@ function result() {
   if (C.key !== key) {
     screen(key, `<div class="duel-res"><h1 tabindex="-1" id="duel-h">${D.headText(o.win)}</h1><div id="duel-notes"></div><div class="duel-vs" id="duel-vs"></div>
       <p class="muted flush" id="duel-sent" role="status"></p>
-      <div class="rush-row"><button type="button" class="primary" id="duel-rematch">Rematch</button><button type="button" id="duel-back">Back</button></div>
+      <div class="rush-row"><button type="button" class="primary" id="duel-rematch">Rematch</button>${cards() ? '<button type="button" id="duel-share">Share</button>' : ''}<button type="button" id="duel-back">Back</button></div>
       <p class="rush-err board" id="duel-board"></p><p class="muted" id="duel-wait" role="status"></p>
       <div id="duel-run"></div><h2 id="duel-cards-h" class="hidden">Puzzles</h2><ol class="rush-cards" id="duel-cards"></ol><dialog class="rush-dlg" id="duel-look" aria-labelledby="duel-look-h"></dialog></div>`);
     $('#duel-rematch').onclick = () => ready();
+    if ($('#duel-share')) $('#duel-share').onclick = () => share($('#duel-share'), link(s.round));
     $('#duel-back').onclick = () => K.home();
     C.view = resultView(K);
   }
@@ -323,6 +324,7 @@ function result() {
   // (provisional: this player's own run and puzzles; the other's lane waits, and is filled in when it is known)
   const own = s.prov ? s.own ?? ownRun() : null, run = own ? { ...a.run, ...own, ids: undefined } : a.run, ids = own?.ids ?? s.ids ?? [];
   try { C.view.update({ runs: [run, b.run], names: ['You', nameOf(b)], ids, puzzles: puzzlesOf(ids, run), wait: !!s.prov }); } catch (e) { console.warn(e); } // (the scores and Rematch stand without it)
+  if ($('#duel-share')) $('#duel-share').disabled = !s.card; // (until its link shows the result)
   const gone = s.phase === 'closed' || b.here === 'gone' || b.here === 'away', rb = $('#duel-rematch');
   const up = C.board && K.frameUp();
   if (!gone && !s.off) boardCheck();
@@ -394,7 +396,10 @@ function lost(why) {
 }
 
 // ---------- the lobby ----------
-const link = () => location.origin + K.base() + '#/rush/' + C.code;
+// Its address, as chat apps can show it (server/duel-card.js): on a page whose host has the API's pages too (tinue.me and
+// its beta, a dev server); elsewhere the page's own.
+const cards = () => { try { const api = window.TINUE_API; return !api || new URL(api).hostname === 'api.' + location.hostname; } catch { return false; } };
+const link = (round = 0) => location.origin + K.base() + (cards() ? 'duel/' + C.code + (round ? '/' + round : '') : '#/rush/' + C.code);
 function ready() {
   C.want = !C.want; C.wantEp = C.s.ep;
   if (C.key === 'lobby') lobby(); else result();
@@ -421,12 +426,7 @@ function lobby() {
     if (waiting) {
       const u = $('#duel-url'), b = $('#duel-copy');
       u.onfocus = () => u.select();
-      b.onclick = async () => {
-        let ok = false;
-        try { await navigator.clipboard.writeText(link()); ok = true; } catch { u.focus(); u.select(); try { ok = document.execCommand('copy'); } catch {} }
-        b.textContent = ok ? 'Copied' : 'Copy link';
-        setTimeout(() => { b.textContent = 'Copy link'; }, 2000);
-      };
+      b.onclick = () => copy(b, link(), u);
       if ($('#duel-share')) $('#duel-share').onclick = () => navigator.share({ url: link() }).catch(() => {});
     } else $('#duel-ready').onclick = ready;
   }
@@ -453,6 +453,20 @@ function boardLine() {
     if (C.boardBad) $('#duel-retry').onclick = () => { C.boardBad = C.boardSaid = false; C.badP = 0; $('#duel-board').innerHTML = ''; K.retry(); boardCheck(); };
   }
 }
+// Copied, said on the button. u: the field it stands in (selected where there is no clipboard to write to).
+async function copy(b, url, u = null) {
+  const was = b.dataset.was ||= b.textContent;
+  let ok = false;
+  try { await navigator.clipboard.writeText(url); ok = true; } catch {
+    const f = u ?? Object.assign(document.createElement('input'), { value: url, readOnly: true });
+    if (!u) b.after(f);
+    f.focus(); f.select(); try { ok = document.execCommand('copy'); } catch {}
+    if (!u) { f.remove(); b.focus(); }
+  }
+  b.textContent = ok ? 'Copied' : was;
+  setTimeout(() => { b.textContent = was; }, 2000);
+}
+const share = (b, url) => (canShare() ? navigator.share({ url }).catch(() => {}) : copy(b, url));
 const canShare = () => !!navigator.share && !!window.matchMedia?.('(pointer: coarse)').matches;
 
 // ---------- screens ----------

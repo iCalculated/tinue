@@ -27,7 +27,7 @@
     --hl: color-mix(in srgb, var(--accent) 14%, transparent); --shadow: 0 6px 24px rgba(0,0,0,.5);
     --s0: #4589ff; --s1: #9b536e; --s2: #cabf22; --s3: #fe61f5; --s4: #1f8902; --s5: #3fd1de; --s6: #a030e1; --s7: #fe9a9d; --s8: #c4780b; --s9: #067396; --s10: #b6a8fd; --s11: #dd0098; }
 
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; } [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--fg); -webkit-text-size-adjust: 100%;
          font: 14px/1.45 "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; }
   main { max-width: 1240px; margin: 0 auto; padding: 22px 16px 48px; display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
@@ -50,7 +50,8 @@
 
   /* today */
   #today { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px 24px; }
+  .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px 24px; }
+  .stat .lbl i { display: block; font-style: normal; min-height: 18px; }
   .stat { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto 1fr; column-gap: 8px; }
   .stat .lbl { grid-column: 1 / -1; }
   /* percentile feedback: today's line over histograms of the earlier days, one every few hours */
@@ -76,7 +77,8 @@
   .res { letter-spacing: 1px; font-size: 12px; }
   .ok { color: var(--ok); } .bad { color: var(--bad); } .rf, .d.rf { color: var(--refund); } .d.gone { text-decoration: line-through; }
   i.rf { font-style: normal; font-size: 11.5px; margin-left: 4px; } p.rf-note { color: var(--fg); margin-bottom: 0; }
-  @media (max-width: 720px) { #today { grid-template-columns: minmax(0, 1fr); } .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 18px; } .stat b { font-size: 22px; } .stat .pr strong { font-size: 18px; } }
+  @media (max-width: 1000px) { .stats { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 24px 18px; } .stat { grid-column: span 2; } .stat:nth-child(-n+2) { grid-column: span 3; } }
+  @media (max-width: 720px) { #today { grid-template-columns: minmax(0, 1fr); } .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stat, .stat:nth-child(-n+2) { grid-column: auto; } .stat:first-child { grid-column: 1 / -1; } .stat b { font-size: 22px; } .stat .pr strong { font-size: 18px; } }
 
   /* controls */
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
@@ -162,9 +164,14 @@
   .ru .run circle.end { fill: var(--c, var(--thread)); stroke: var(--panel); stroke-width: 1.5; }
   .ru .run circle.miss { fill: var(--bad); stroke: var(--panel); stroke-width: 1; display: none; }
   .ru .run.top circle.miss, .ru .run.on circle.miss { display: inline; }
-  .ru.spot .run:not(.on) { opacity: .12; } .ru .run.on { opacity: 1; } .ru .run.on path { stroke-width: 3; }
+  .ru.spot .run:not(.on):not(.mate) { opacity: .12; } .ru .run.on, .ru .run.mate { opacity: 1; } .ru .run.on path, .ru .run.mate path { stroke: var(--c, var(--muted)); stroke-width: 3; }
+  .ru.two .run:not(.on):not(.mate) { opacity: .05; } .ru .run.mate .end, .ru .run.on .end { fill: var(--c, var(--muted)); }
+  .ru .run path.halo { display: none; } .ru .run.on path.halo, .ru .run.mate path.halo { display: inline; stroke: var(--panel); stroke-width: 8; stroke-dasharray: none; }
+  .ru .run.duel path { stroke-dasharray: 6 3; } .ru .run polygon.end { fill: var(--c, var(--thread)); stroke: var(--panel); stroke-width: 1.5; }
+  .dk svg { display: block; } .dk path { fill: none; stroke: var(--muted); stroke-width: 1.75; } .dk .dash { stroke-dasharray: 6 3; } .dk circle, .dk polygon { fill: var(--muted); }
+  .tag { font-size: 11px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; margin-right: 5px; } .who-link { color: inherit; font-weight: 600; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 2px; }
   .ru .mark { fill: var(--panel); stroke: var(--fg); stroke-width: 2; pointer-events: none; }
-  .th .tc { fill: var(--ok); opacity: .42; } .th .tw { fill: none; stroke: var(--bad); stroke-width: 1.6; stroke-linecap: round; }
+  .th .tc { fill: var(--ok); opacity: .42; } .th .tc.duel { fill: none; stroke: var(--ok); stroke-width: 1.4; opacity: .75; } .th .tw { fill: none; stroke: var(--bad); stroke-width: 1.6; stroke-linecap: round; }
   .th .rib { fill: var(--fg); opacity: .09; } .th .med { fill: none; stroke: var(--fg); stroke-width: 2; stroke-linejoin: round; }
   .th .medp { fill: var(--fg); stroke: var(--panel); stroke-width: 1.5; } .th .bmed { fill: var(--panel); stroke: var(--bad); stroke-width: 2; }
   .legend i.dot { width: 8px; height: 8px; border: 0; border-radius: 50%; background: var(--c); }
@@ -181,7 +188,7 @@
   .strip .cross { stroke: var(--fg); stroke-width: 1; opacity: 0; pointer-events: none; }
   .tl { display: flex; align-items: flex-start; } .chart .tl svg { width: auto; flex: none; }
   .hs { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; padding-bottom: 10px; }
-  .tm { touch-action: pan-x pan-y; } .tm.spot .run:not(.on) { opacity: min(var(--o, 1), .4); }
+  .tm { touch-action: pan-x pan-y; } .tm.spot .run:not(.on):not(.mate) { opacity: min(var(--o, 1), .4); } .tm.two .run:not(.on):not(.mate) { opacity: min(var(--o, 1), .3); } .tm .run.run path.halo.halo { display: none; }
   .tm .run.left circle.end { fill: var(--panel); stroke: var(--c, var(--thread)); stroke-width: 1.75; }
   .tm .brk { fill: var(--bg); } .tm .brkt { font-size: 10px; fill: var(--faint); }
   .tm .rl { paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; } .tm .rl .sc { fill: var(--fg); font-weight: 600; }
@@ -197,7 +204,7 @@
   </header>
 
   <section class="panel" id="today" aria-label="Today">
-    <div class="stats" id="stats" title="Days start at midnight in this browser's time zone"></div>
+    <div class="stats" id="stats"></div>
     <div class="now"><h2>Playing in the last 15 minutes</h2><ul id="now"></ul></div>
   </section>
 
@@ -220,7 +227,7 @@
       <button class="more" id="pmore" hidden></button>
     </section>
     <section class="panel">
-      <div class="head"><h2>Latest attempts</h2></div>
+      <div class="head"><h2>Latest</h2></div>
       <div class="wrap"><table id="recent"><thead><tr>
         <th>When</th><th>Player</th><th>Puzzle</th><th class="num">Result</th><th class="num">Time</th><th class="num">Rating</th>
       </tr></thead><tbody></tbody></table></div>
@@ -230,24 +237,24 @@
   <section class="panel" id="rush">
     <div class="head">
       <h2>Rush and Streak</h2>
-      <div class="ctl"><span id="ru-count"></span><div class="seg" id="ru-mode" role="group" aria-label="Mode"></div></div>
+      <div class="ctl"><span id="ru-count"></span><div class="seg" id="ru-duel" role="group" aria-label="Solo or duel" hidden></div><div class="seg" id="ru-mode" role="group" aria-label="Mode"></div></div>
     </div>
     <p class="note" id="ru-empty" hidden></p>
     <div id="ru-body" hidden>
       <div class="wrap"><table id="ru-players"><thead></thead><tbody></tbody></table></div>
-      <div class="subhead" style="margin-top:18px"><h3>Score against real time</h3><div class="legend" id="ru-time-who" style="margin:0"></div></div>
+      <div class="subhead" style="margin-top:18px"><h3>Score against real time</h3><div class="legend dk" style="margin:0" hidden></div><div class="legend" id="ru-time-who" style="margin:0"></div></div>
       <div class="chart" id="ru-time"></div>
       <p class="note">Every run on one time axis: each starts again from 0 and steps up when a puzzle is solved, so a flat stretch is time spent on one puzzle (or the clock held for the engine). Only time someone was playing is drawn; a grey band is an idle gap cut out, with its length. Hollow end: left early. Scroll sideways for earlier sessions; point near a line to name it, click to open it below.</p>
       <div class="pair">
-        <div><h3>Solved against clock time</h3><div class="chart" id="ru-solved"></div>
-          <p class="note">One line per run, in its player's colour; the three latest are strongest and older runs fade. Clock time leaves out the engine's thinking. Point near a line to name it, click to open it below. Red dots (on the latest three and the one under the pointer): mistakes.</p></div>
-        <div><h3>Clock left against real time</h3><div class="chart" id="ru-clock"></div>
+        <div><div class="subhead"><h3>Solved against clock time</h3><div class="legend dk" style="margin:0" hidden></div></div><div class="chart" id="ru-solved"></div>
+          <p class="note">One line per run, in its player's colour; the three latest are strongest and older runs fade. Clock time leaves out the engine's thinking. Point near a line to name it, click to open it below; a duel lights up both its runs. Red dots (on the latest three and the one under the pointer): mistakes.</p></div>
+        <div><div class="subhead"><h3>Clock left against real time</h3><div class="legend dk" style="margin:0" hidden></div></div><div class="chart" id="ru-clock"></div>
           <p class="note" id="ru-clock-note">The clock falls a second a second, holds while the engine checks a move, steps up at a combo bonus and drops 10 s at a mistake. A run that ends right of 3:00 earned bonus time or waited on the engine.</p></div>
       </div>
       <div class="pair">
         <div><div class="subhead"><h3>Think time against puzzle rating</h3><div class="seg sm" id="ru-think-seg" role="group" aria-label="Which time"></div></div>
           <div class="chart" id="ru-think"></div>
-          <div class="legend"><span><i class="dot" style="--c:var(--ok)"></i>correct move</span><span><i class="x">×</i>wrong move</span><span><i style="border-color:var(--fg)"></i>median, correct (band: middle half)</span><span><i class="dia"></i>median, wrong</span></div>
+          <div class="legend"><span><i class="dot" style="--c:var(--ok)"></i>correct move</span><span><i class="x">×</i>wrong move</span><span class="dk-th" hidden><i class="dot" style="background:none;border:1.5px solid var(--ok)"></i><i class="x">+</i>in a duel</span><span><i style="border-color:var(--fg)"></i>median, correct (band: middle half)</span><span><i class="dia"></i>median, wrong</span></div>
           <p class="note" id="ru-think-note"></p></div>
         <div><h3>Solve rate against puzzle rating</h3><div class="chart" id="ru-rate"></div>
           <div class="legend"><span><i class="dot" style="--c:var(--fg)"></i>solved, with 95% range</span><span><i style="border-color:var(--accent)"></i>what the ratings predict</span></div>
@@ -376,8 +383,9 @@ const RANGES = { h1: ['1h', HOUR], h6: ['6h', 6 * HOUR], d1: ['24h', DAY], d3: [
 const state = { rows: [], accounts: null, slot: new Map(), ptr: null, puzzles: null, etag: null, lastOk: 0, drawn: 0, seen: new Set(),
   range: 'd1', pick: '', hover: '', psort: { k: 'last', dir: -1 }, allGuests: false,
   zsort: { k: 'plays', dir: -1 }, zshow: 25, open: '',
-  rush: null, retag: null, rushErr: '', down: '', rmode: 'rush', rthink: 'first', rsel: null, rhover: null };
+  rush: null, retag: null, rushErr: '', down: '', rmode: 'rush', rduel: 'all', rthink: 'first', rsel: null, rhover: null };
 try { const r = localStorage.getItem('tp-range'); if (r && RANGES[r]) state.range = r; } catch {}
+try { const v = localStorage.getItem('tp-rduel'); if (v === 'solo' || v === 'duel') state.rduel = v; } catch {}
 try { if (localStorage.getItem('tp-rmode') === 'streak') state.rmode = 'streak'; const v = localStorage.getItem('tp-rthink'); if (v === 'each' || v === 'made') state.rthink = v; } catch {}
 const theme = new URLSearchParams(location.search).get('theme');
 if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
@@ -396,6 +404,7 @@ const span = () => RANGES[state.range][1];
 const tMin = () => (span() ? Date.now() - span() : state.rows[0]?.t ?? Date.now() - DAY);
 
 function players(rows, t0) {
+  const { time, last: seen } = feed();
   const by = new Map();
   for (const r of rows) { if (!by.has(r.player)) by.set(r.player, []); by.get(r.player).push(r); }
   const today = midnight();
@@ -405,43 +414,54 @@ function players(rows, t0) {
     const rating = last.after ?? last.before ?? 1500;
     let best = start; for (const r of rs) if (r.after != null && r.after > best) best = r.after;
     const solved = rs.reduce((a, r) => a + r.win, 0);
-    return { player, kind: rs[0].kind, rs, attempts: rs.length, solved, rate: solved / rs.length, rating: R(rating), best: R(best), first: rs[0].t, last: last.t,
+    return { player, kind: rs[0].kind, rs, attempts: rs.length, solved, rate: solved / rs.length, rating: R(rating), best: R(best), first: rs[0].t, last: Math.max(last.t, seen.get(player)?.t ?? 0), time: time.get(player) || 0,
       delta: R(rating - ratingAt(t0)), dToday: R(rating - ratingAt(today)) };
   });
 }
 
 // ---------- today ----------
-function renderStats(ps) {
+// Everything played, oldest first: the attempts and every Rush, Streak and duel run (PF.feed). Built once per new data.
+let fed = { rows: null, rush: null };
+function feed() {
+  if (fed.rows !== state.rows || fed.rush !== state.rush) fed = { rows: state.rows, rush: state.rush, ...PF.feed(state.rows, state.rush) };
+  return fed;
+}
+const spent = (ms) => { const n = R(ms / MIN); return n >= 60 ? `${Math.floor(n / 60)}h ${n % 60}m` : ms > 0 && !n ? '<1m' : `${n}m`; };
+function renderStats() {
   // yesterday = the calendar day before, up to the same clock time, so a partial today meets a partial yesterday
-  const now = Date.now(), t0 = midnight(), rows = state.rows;
+  const now = Date.now(), t0 = midnight(), { items, firsts } = feed();
   const back = (t) => { const d = new Date(t); d.setDate(d.getDate() - 1); return +d; };
   const y0 = back(t0), y1 = Math.min(back(now), t0);
-  const day = (a, b) => { const rs = rows.filter((r) => r.t >= a && r.t < b), who = new Set(rs.map((r) => r.player));
-    return { n: rs.length, solve: rs.length ? rs.reduce((x, r) => x + r.win, 0) / rs.length : null, players: who.size,
-      fresh: ps.filter((p) => p.first >= a && p.first < b).length }; };
+  const day = (a, b) => { const rs = items.filter((r) => r.t >= a && r.t < b), tr = rs.filter((r) => !r.rush), sum = (k, xs) => xs.reduce((x, r) => x + r[k], 0);
+    return { n: sum('q', rs), tr: tr.length, ms: sum('ms', rs), solve: tr.length ? sum('win', tr) / tr.length : null, players: new Set(rs.map((r) => r.player)).size,
+      fresh: [...firsts.values()].filter((t) => t >= a && t < b).length }; };
   const td = day(t0, now + 1), yd = day(y0, y1 + 1);
-  const put = (k, big, label) => { const f = figs.get(k); f.big.textContent = big; f.lbl.textContent = label; };
-  put('attempts', String(td.n), `${td.n === 1 ? 'attempt' : 'attempts'} today · ${yd.n} yesterday by now`);
-  put('solved', td.solve == null ? '–' : pct(td.solve), `solved · ${yd.solve == null ? '–' : pct(yd.solve)} yesterday by now`);
-  put('players', String(td.players), `${td.players === 1 ? 'player' : 'players'} · ${yd.players} yesterday by now`);
-  put('fresh', String(td.fresh), `new ${td.fresh === 1 ? 'player' : 'players'} · ${yd.fresh} yesterday by now`);
-  renderPf(now);
+  const put = (k, big, label, sub) => { const f = figs.get(k); f.big.textContent = big; f.lbl.replaceChildren(label, sub ? h('i', { text: sub }) : ''); };
+  const wait = !state.rush && !state.rushErr, off = !state.rush && state.rushErr; // Rush not here yet, or not to be had
+  put('puzzles', wait ? '…' : String(td.n), `${td.n === 1 ? 'puzzle' : 'puzzles'} today · ${wait ? '…' : yd.n} yesterday by now`, wait ? ' ' : off ? 'trainer only: Rush unavailable' : `${td.tr} trainer, ${td.n - td.tr} Rush`);
+  put('time', wait ? '…' : spent(td.ms), `played today · ${wait ? '…' : spent(yd.ms)} yesterday by now`);
+  put('solved', td.solve == null ? '–' : pct(td.solve), `solved, trainer · ${yd.solve == null ? '–' : pct(yd.solve)} yesterday by now`);
+  put('players', wait ? '…' : String(td.players), `${td.players === 1 ? 'player' : 'players'} · ${wait ? '…' : yd.players} yesterday by now`);
+  put('fresh', wait ? '…' : String(td.fresh), `new ${td.fresh === 1 ? 'player' : 'players'} · ${wait ? '…' : yd.fresh} yesterday by now`);
+  renderPf(now, wait);
 }
+const KIND = ['Rush', 'Streak', 'Duel', 'Duel'];
 function renderNow(ps) {
-  const now = Date.now(), rows = state.rows;
-  const live = ps.filter((p) => now - p.last < 15 * MIN).sort((a, b) => b.last - a.last);
+  const now = Date.now(), { items, last } = feed(), byName = new Map(ps.map((p) => [p.player, p]));
+  const live = [...last].map(([player, r]) => ({ player, r, p: byName.get(player) })).filter((v) => now - v.r.t < 15 * MIN).sort((a, b) => b.r.t - a.r.t);
   const ul = $('#now');
   if (!live.length) {
-    const last = rows.at(-1);
-    ul.replaceChildren(h('li', { class: 'empty', text: last ? `Nobody right now. Last attempt ${ago(now - last.t)} by ${last.player}.` : 'No attempts yet.' }));
+    const r = items.at(-1);
+    ul.replaceChildren(h('li', { class: 'empty', text: r ? `Nobody right now. Last played ${ago(now - r.t)} by ${r.player}.` : 'No attempts yet.' }));
     return;
   }
-  ul.replaceChildren(...live.map((p) => h('li', {}, h('button', { class: p.player === state.pick ? 'on' : '', 'aria-pressed': String(p.player === state.pick),
-    title: `${p.player}: ${pl(p.attempts, 'attempt')}, last ${ago(now - p.last)}`, onclick: () => pin(p.player) }, [
-    h('span', { class: 'who' + (p.kind === 'guest' ? ' muted' : '') }, [swatch(p.player), short(p.player)]),
-    h('span', { text: String(p.rating) }),
-    h('span', { class: 'faint', text: p.dToday ? sgn(p.dToday) : '±0' }),
-    h('span', { class: 'res', 'aria-label': 'last results' }, p.rs.slice(-6).map((r) => h('span', { class: r.win ? 'ok' : 'bad', text: r.win ? '✓' : '✗' }))),
+  ul.replaceChildren(...live.map(({ player, r, p }) => h('li', {}, h('button', { class: player === state.pick ? 'on' : '', 'aria-pressed': String(player === state.pick),
+    title: `${player}: ${p ? `${pl(p.attempts, 'attempt')}, ` : ''}last ${r.rush ? `a ${KIND[r.kind]} run ` : ''}${ago(now - r.t)}`, onclick: () => pin(player) }, [
+    h('span', { class: 'who' + (r.who === 'guest' ? ' muted' : '') }, [swatch(player), short(player)]),
+    p && h('span', { text: String(p.rating) }),
+    p && h('span', { class: 'faint', text: p.dToday ? sgn(p.dToday) : '±0' }),
+    r.rush ? h('span', {}, [h('span', { class: 'tag', text: KIND[r.kind] }), String(r.score)])
+      : h('span', { class: 'res', 'aria-label': 'last results' }, p.rs.slice(-6).map((x) => h('span', { class: x.win ? 'ok' : 'bad', text: x.win ? '✓' : '✗' }))),
   ]))));
 }
 
@@ -450,7 +470,8 @@ function renderNow(ps) {
 // Pure maths, with no DOM: scripts/test-players-live.mjs runs what is between the two markers.
 /* pf:begin */
 const PF = (() => {
-  const DAY = 864e5, KEYS = ['attempts', 'solved', 'players', 'fresh'];
+  const DAY = 864e5, KEYS = ['puzzles', 'time', 'solved', 'players', 'fresh'];
+  const PUZZLE_MS = 600e3; // a puzzle's time counts this much at most: longer is somebody gone (as in rush-stats.mjs)
   const MIN_DAYS = 5; // fewer earlier days than this: no percentile
   const EARLIEST = Date.UTC(2010, 0, 1); // a row stamped before this has no usable time
   const MIN_TRIES = 5; // fewer attempts so far today: no percentile for the solved share
@@ -468,17 +489,40 @@ const PF = (() => {
     while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); if (new Date(mid).getTimezoneOffset() === off) lo = mid; else hi = mid; }
     return Math.max(c, hi - t0);
   }
+  // What was played, oldest first, as { t, player, who, q: puzzles finished, ms: time played, win } (an attempt) or with
+  // rush, kind, score, id (a Rush, Streak or duel run, at its end: /rush.json's all). An attempt's time is its own ms: the
+  // puzzle page's clock, stopped while the tab is hidden; none stored, none counted. Also each player's first time, latest row and time.
+  function feed(rows, rush) {
+    const items = rows.map((row) => ({ t: row.t, player: row.player, who: row.kind, win: row.win ? 1 : 0, q: 1, ms: row.ms > 0 ? Math.min(row.ms, PUZZLE_MS) : 0, row }));
+    for (const [t, i, kind, q, ms, score, id] of rush?.all || []) {
+      const p = rush.players[i];
+      if (p) items.push({ t, player: p.player, who: p.kind, win: 0, q, ms: ms > 0 ? ms : 0, rush: 1, kind, score, id });
+    }
+    items.sort((a, b) => a.t - b.t);
+    const firsts = new Map(), last = new Map(), time = new Map();
+    for (const r of items) {
+      if (!firsts.has(r.player)) firsts.set(r.player, r.t);
+      last.set(r.player, r);
+      time.set(r.player, (time.get(r.player) || 0) + r.ms);
+    }
+    return { items, firsts, last, time };
+  }
   // Each stat of one day as a step line: value v[i] from clock c[i] on. before: the value ahead of the first step.
   function newDay(t0) {
     const line = (before) => ({ before, c: [], v: [] });
-    return { t0, t1: dayStart(t0, 1), who: new Set(), attempts: line(0), solved: line(null), players: line(0), fresh: line(0) };
+    return { t0, t1: dayStart(t0, 1), who: new Set(), attempts: line(0), puzzles: line(0), time: line(0), solved: line(null), players: line(0), fresh: line(0) };
   }
   function add(day, r, fresh, won) {
     const c = clockOf(r.t, day.t0, day.t1), step = (k, v) => { day[k].c.push(c); day[k].v.push(v); };
-    const n = day.attempts.c.length + 1;
-    step('attempts', n);
-    day.wins = (day.wins || 0) + won;
-    step('solved', day.wins / n);
+    if (!r.rush) { // attempts, and the solved share of them: the trainer's alone (a run's puzzles are its own mix)
+      const n = day.attempts.c.length + 1;
+      step('attempts', n);
+      day.wins = (day.wins || 0) + won;
+      step('solved', day.wins / n);
+    }
+    const q = r.q ?? 1, ms = r.ms || 0;
+    if (q) step('puzzles', (day.q = (day.q || 0) + q));
+    if (ms) step('time', (day.ms = (day.ms || 0) + ms));
     if (!day.who.has(r.player)) { day.who.add(r.player); step('players', day.who.size); }
     if (fresh) step('fresh', day.fresh.c.length + 1);
   }
@@ -499,7 +543,7 @@ const PF = (() => {
     }
     // In the second pass of a repeated hour today stands at the clock time it is, with all it has so far.
     const clock = wall(now);
-    if (clockOf(now, t0, today.t1) > clock) for (const k of KEYS) today[k].c = today[k].c.map((c) => Math.min(c, clock));
+    if (clockOf(now, t0, today.t1) > clock) for (const k of ['attempts', ...KEYS]) today[k].c = today[k].c.map((c) => Math.min(c, clock));
     return { today, past, clock };
   }
   function valueAt(line, c) { // the last step at or before c
@@ -518,7 +562,7 @@ const PF = (() => {
   // Top of a count's axis: all of today, and nine past days in ten by their end. The rest are counted above it.
   function top(m, k) {
     const last = (l) => (l.v.length ? l.v[l.v.length - 1] : l.before || 0), ends = m.past.map((d) => last(d[k])).sort((a, b) => a - b);
-    return Math.max(2, last(m.today[k]), ends.length ? quantile(ends, 0.9) : 0);
+    return Math.max(k === 'time' ? PUZZLE_MS : 2, last(m.today[k]), ends.length ? quantile(ends, 0.9) : 0);
   }
   function median(vals) {
     if (!vals.length) return null;
@@ -538,7 +582,7 @@ const PF = (() => {
   // The width of a bin: the finest whole share of the axis's step that makes at most 15 bins (whole numbers for a count).
   function binWidth(k, hi, step) {
     if (k === 'solved') return 0.1;
-    const n = [10, 5, 4, 2].find((q) => Number.isInteger(step / q) && hi / (step / q) <= 15 + 1e-9);
+    const n = [10, 5, 4, 2].find((q) => (k === 'time' || Number.isInteger(step / q)) && hi / (step / q) <= 15 + 1e-9);
     return n ? step / n : step;
   }
   const bin = (k, v, hi, w) => (k === 'solved' && v >= 1 ? 9 : v >= hi ? Math.round(hi / w) : Math.floor(v / w + 1e-9)); // the one past the last holds hi and up
@@ -550,12 +594,15 @@ const PF = (() => {
     for (const x of vals) n[bin(k, x, hi, w)]++;
     return { n, me: v == null ? -1 : bin(k, v, hi, w) };
   }
-  return { DAY, KEYS, MIN_DAYS, MIN_TRIES, dayStart, clockOf, days, valueAt, rank, whole, top, median, at, quantile, binWidth, hist };
+  return { PUZZLE_MS, feed, DAY, KEYS, MIN_DAYS, MIN_TRIES, dayStart, clockOf, days, valueAt, rank, whole, top, median, at, quantile, binWidth, hist };
 })();
 /* pf:end */
 
-// The four figures are built once and refilled, so a poll drops neither the focus nor the hover.
-const NAMES = { attempts: 'attempts', solved: 'solved', players: 'players', fresh: 'new players' };
+// The figures are built once and refilled, so a poll drops neither the focus nor the hover.
+const NAMES = { puzzles: 'puzzles done', time: 'time played', solved: 'solved, trainer', players: 'players', fresh: 'new players' };
+const SAYS = { puzzles: 'Finished puzzles: the trainer’s, and those of Rush, Streak and duel runs (runs left early too)',
+  time: `Time on puzzles, everyone together: each at most ${PF.PUZZLE_MS / MIN} min, hidden tabs (trainer) and engine pauses (Rush) left out; a duel left early has no time`,
+  solved: 'Trainer attempts only', players: 'Trainer, Rush, Streak and duels', fresh: 'First seen, in the trainer, Rush, Streak or a duel' };
 const figs = new Map(PF.KEYS.map((k) => {
   const f = { k, big: h('b'), pr: h('div', { class: 'pr' }), lbl: h('span', { class: 'lbl' }), pos: null };
   f.tip = h('div', { class: 'tip', 'aria-hidden': 'true' }); // the svg says the same as its value
@@ -580,17 +627,23 @@ const figs = new Map(PF.KEYS.map((k) => {
     f.pos = f.pos == null && Math.abs(d) === 1 ? f.view.m.clock : Math.max(0, Math.min(PF.DAY, (f.pos ?? 0) + d * 15 * MIN));
     point(f);
   });
-  $('#stats').append(h('div', { class: 'stat' }, [f.big, f.pr, f.lbl, f.box]));
+  $('#stats').append(h('div', { class: 'stat', title: `${SAYS[k]}. Days start at midnight in this browser’s time zone.` }, [f.big, f.pr, f.lbl, f.box]));
   return [k, f];
 }));
 document.addEventListener('pointerdown', (ev) => { for (const f of figs.values()) if (f.pos != null && !f.svg.contains(ev.target)) { f.pos = null; point(f); } });
 
-const pfFmt = (k, v) => (v == null ? '–' : k === 'solved' ? pct(v) : String(+v.toFixed(1)));
+const pfFmt = (k, v) => (v == null ? '–' : k === 'solved' ? pct(v) : k === 'time' ? spent(v) : String(+v.toFixed(1)));
 const pfClock = (c) => new Date(2001, 0, 1, 0, 0, Math.floor(Math.min(c, PF.DAY - 1) / 1000)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const PF_SINCE = +new Date(2026, 10, 15); // the days compared with: before Nov 15 there were too few attempts (Sasha, Nov 26)
-function renderPf(now) {
-  const m = PF.days(state.rows, now, PF_SINCE);
-  for (const f of figs.values()) drawPf(f, m);
+function renderPf(now, wait) {
+  const m = PF.days(feed().items, now, PF_SINCE);
+  for (const f of figs.values()) if (!wait || f.k === 'solved') drawPf(f, m);
+}
+const hours = (v) => { const n = R(v / MIN), hh = Math.floor(n / 60), mm = n % 60; return !hh ? `${mm}m` : mm ? `${hh}h${mm}` : `${hh}h`; };
+function timeAxis(top) {
+  const step = [5, 10, 20, 30, 60, 120, 180, 300, 600, 1200, 3000, 6000].map((v) => v * MIN).find((v) => top / v <= 4) ?? Math.ceil(top / 4 / DAY) * DAY, ticks = [];
+  for (let v = 0; v < top + step; v += step) ticks.push(v);
+  return { hi: ticks.at(-1), ticks };
 }
 function drawPf(f, m) {
   const { k, svg } = f, q = PF.at(m, k, m.clock), today = m.today[k];
@@ -598,9 +651,9 @@ function drawPf(f, m) {
   f.pr.replaceChildren(...(q.pr == null ? [] : [h('strong', { text: `PR ${PF.whole(q.pr)}` })]),
     ...(q.days ? [h('span', { class: 'muted', text: q.few === 'days' ? pl(q.days, 'past day') : q.few ? `under ${PF.MIN_TRIES} attempts` : `vs ${of}` })] : []));
   f.pr.title = q.few === 'days' ? `A percentile needs ${PF.MIN_DAYS} past days` : q.few ? `A percentile needs ${PF.MIN_TRIES} attempts today` : `Beats ${PF.whole(q.pr)}% of the ${of} since Nov 15 at this time of day (a tie counts half)`;
-  const share = k === 'solved', fmt = (v) => (share ? pct(v) : String(v));
-  let yt = share ? { hi: 1, ticks: [0, 0.5, 1] } : nice(0, PF.top(m, k), 3);
-  if (!share && yt.ticks[1] % 1) yt = { hi: 8, ticks: [0, 4, 8] }; // a step of 2.5 (to 7.5) has no whole bins
+  const share = k === 'solved', time = k === 'time', fmt = (v) => (share ? pct(v) : time ? hours(v) : String(v));
+  let yt = time ? timeAxis(PF.top(m, k)) : share ? { hi: 1, ticks: [0, 0.5, 1] } : nice(0, PF.top(m, k), 3);
+  if (!share && !time && yt.ticks[1] % 1) yt = { hi: 8, ticks: [0, 4, 8] }; // a step of 2.5 (to 7.5) has no whole bins
   const ticks = yt.ticks.filter((v) => share || Number.isInteger(v));
   const W = Math.max(120, f.box.clientWidth), H = W < 220 ? 104 : 128, every = (W < 220 ? 6 : 3) * HOUR;
   const bw = PF.binWidth(k, yt.hi, yt.ticks[1] - yt.ticks[0]), cols = [];
@@ -723,7 +776,7 @@ function drawRating() {
   let shown = null;
   function spot(hovered) {
     state.hover = hovered;
-    const p = hovered || state.pick;
+    const p = hovered || (groups.has(state.pick) ? state.pick : ''); // (a pinned player may only play Rush)
     if (p === shown) return; shown = p;
     svg.classList.toggle('spot', !!p);
     for (const [pl, g] of groups) { const on = pl === p; g.classList.toggle('on', on); if (on) lines.append(g); }
@@ -822,7 +875,7 @@ function renderPlayers(ps) {
   const rl = RANGES[state.range][0];
   const cols = [{ k: 'player', label: 'Player', sort: 1, dir: 1 }, { k: 'rating', label: 'Rating', num: 1, sort: 1 },
     { k: 'delta', label: `Δ ${rl}`, tip: `rating change, ${rl === 'all' ? 'all time' : 'last ' + rl}`, num: 1, sort: 1 }, { k: 'best', label: 'Peak', num: 1, sort: 1 },
-    { k: 'attempts', label: 'Attempts', num: 1, sort: 1 }, { k: 'rate', label: 'Solved', num: 1, sort: 1 }, { k: 'last', label: 'Last seen', sort: 1 }];
+    { k: 'attempts', label: 'Attempts', num: 1, sort: 1 }, { k: 'rate', label: 'Solved', num: 1, sort: 1 }, { k: 'time', label: 'Time', tip: 'time on puzzles, Rush and duels too', num: 1, sort: 1 }, { k: 'last', label: 'Last seen', sort: 1 }];
   sortHead(tbl, cols, st, () => renderPlayers(players(state.rows, tMin())));
   const shown = ps.filter((p) => state.allGuests || p.kind === 'account' || now - p.last < DAY || p.player === state.pick);
   const hidden = ps.length - shown.length;
@@ -833,7 +886,7 @@ function renderPlayers(ps) {
     tb.append(h('tr', { class: `click${p.player === state.pick ? ' on' : ''}`, onclick: () => pin(p.player), title: g ? 'guest (no account)' : null }, [
       h('td', { class: g ? 'g' : null }, [swatch(p.player), p.player]), h('td', { class: 'num', text: String(p.rating) }),
       h('td', { class: 'num muted', text: p.delta ? sgn(p.delta) : '·' }), h('td', { class: 'num', text: String(p.best) }),
-      h('td', { class: 'num', text: String(p.attempts) }), h('td', { class: 'num', text: pct(p.rate) }),
+      h('td', { class: 'num', text: String(p.attempts) }), h('td', { class: 'num', text: pct(p.rate) }), h('td', { class: 'num muted', text: spent(p.time) }),
       h('td', { class: 'muted', text: now - p.last < HOUR ? ago(now - p.last) : when(p.last) })]));
   }
   const acc = ps.filter((p) => p.kind === 'account').length;
@@ -844,9 +897,33 @@ function renderPlayers(ps) {
   more.onclick = () => { state.allGuests = !state.allGuests; renderPlayers(players(state.rows, tMin())); };
 }
 
+// A run among the latest: its score, and who a duel was with; a click opens it below.
+const runKey = (r) => `run|${Math.max(0, r.id)}|${r.player}|${r.t}`;
+const vs = (run) => (run.duel[1] == null ? 'duel' : `duel ${run.score}–${run.duel[3] ?? '?'} v ${short(run.duel[1])}${run.duel[4] ? ' (left)' : ''}`);
+function recentRun(r, now) {
+  const run = state.rush.runs.find((x) => x.id === r.id), o = r.id < 0 ? state.rush.runs.find((x) => x.duel?.[0] === -r.id && x.player !== r.player) : null;
+  const opp = run?.duel?.[1] != null ? run.duel[1] : o?.player, score = run?.duel ? run.duel[3] : o?.score;
+  const tr = h('tr', { class: `click${r.player === state.pick ? ' on' : ''}`, onclick: () => (run ? openRun(run) : pin(r.player)) }, [
+    h('td', { class: 'muted', text: now - r.t < HOUR ? ago(now - r.t) : when(r.t) }),
+    h('td', { class: r.who === 'guest' ? 'g' : null, text: r.who === 'guest' ? short(r.player) : r.player }),
+    h('td', { title: opp || null }, [h('span', { class: 'tag', text: KIND[r.kind] }), opp != null ? `v ${short(opp)}` : '', r.kind === 3 || run?.left ? h('span', { class: 'd', text: 'left early' }) : null]),
+    h('td', { class: 'num' }, [h('b', { text: String(r.score) }), score != null ? `–${score}` : '']),
+    h('td', { class: 'num muted', text: r.ms ? (r.ms < 60e3 ? `${R(r.ms / 1000)}s` : mmss(r.ms)) : '' }), h('td')]);
+  if (state.seen.has('rush') && !state.seen.has(runKey(r))) tr.classList.add('new');
+  return tr;
+}
+function openRun(run) {
+  state.rmode = run.mode; state.rsel = run.id;
+  if (run.mode === 'rush' && state.rduel !== 'all' && (state.rduel === 'duel') !== !!run.duel) state.rduel = 'all';
+  renderRush(); ru.reveal?.(run.id);
+  $('#ru-runline').scrollIntoView({ block: 'center' });
+}
+
 function renderRecent() {
   const tb = $('#recent tbody'), now = Date.now(); tb.replaceChildren();
-  for (const r of state.rows.slice(-14).reverse()) {
+  for (const it of feed().items.slice(-14).reverse()) {
+    if (it.rush) { tb.append(recentRun(it, now)); continue; }
+    const r = it.row;
     const d = r.after != null && r.before != null ? r.after - r.before : null;
     const tr = h('tr', { class: `click${r.player === state.pick ? ' on' : ''}`, onclick: () => pin(r.player) }, [
       h('td', { class: 'muted', text: now - r.t < HOUR ? ago(now - r.t) : when(r.t) }),
@@ -1130,12 +1207,19 @@ function prepRush(D) {
     }
   }
   D.runs.sort((a, b) => a.t - b.t || a.id - b.id);
+  const pairs = new Map(); // a duel round's two runs (the other's may be missing, or left)
+  for (const run of D.runs) if (run.duel?.[0] != null) { const o = pairs.get(run.duel[0]); if (o) { run.mate = o.id; o.mate = run.id; } else pairs.set(run.duel[0], run); }
 }
 
 // The mode's runs, oldest first, each with its emphasis: the newest strongest. A pinned player's runs only, when
 // the pinned player has any in this mode.
+const modeRuns = () => state.rush.runs.filter((r) => r.mode === state.rmode);
+const duelsIn = () => state.rush.runs.some((r) => r.duel); // (Streak has no duels)
+const filtered = () => { const f = state.rmode === 'rush' && duelsIn() ? state.rduel : 'all'; return modeRuns().filter((r) => f === 'all' || (f === 'duel') === !!r.duel); };
+const runPath = (pts) => { const d = pts.map(([a, b], i) => `${i ? 'L' : 'M'}${a.toFixed(1)},${b.toFixed(1)}`).join(''); return [s('path', { class: 'halo', d }), s('path', { d })]; }; // the halo: a lit run stands clear of the others, whatever its colour
+const endMark = (run, x, y) => (run.duel ? s('polygon', { class: 'end', points: `${x},${y - 4.5} ${x + 4.5},${y} ${x},${y + 4.5} ${x - 4.5},${y}` }) : s('circle', { class: 'end', cx: x, cy: y, r: 2.75 }));
 function rushRuns() {
-  const runs = state.rush.runs.filter((r) => r.mode === state.rmode);
+  const runs = filtered();
   const pinned = state.pick && runs.some((r) => r.player === state.pick) ? state.pick : '';
   let i = 0;
   for (const r of runs.slice().reverse()) {
@@ -1196,14 +1280,17 @@ function ruSpot(id) {
   state.rhover = id;
   const p = id ?? state.rsel;
   if (p === ru.lit) return; ru.lit = p;
+  const mate = p == null ? null : state.rush?.runs.find((r) => r.id === p)?.mate ?? null; // a duel's other run lights up too
   for (const c of ru.charts) {
     c.svg.classList.toggle('spot', p != null && c.groups.has(p));
-    for (const [k, g] of c.groups) { const on = k === p; g.classList.toggle('on', on); if (on) c.lines.append(g); }
+    c.svg.classList.toggle('two', c.groups.has(p) && c.groups.has(mate));
+    for (const [k, g] of c.groups) { g.classList.toggle('on', k === p); g.classList.toggle('mate', k === mate); }
+    for (const k of [mate, p]) if (c.groups.has(k)) c.lines.append(c.groups.get(k));
   }
 }
 const runTip = (run, extra) => [h('div', {}, [swatch(run.player), h('b', { text: run.player })]),
   h('div', { text: `${modeName(run.mode)} ${run.score} · ${pl(run.moves, 'move')} · ${pl(run.errors, 'mistake')}${run.left ? ' · left early' : ''}${run.late ? ' · posted late' : ''}` }),
-  h('div', { text: extra }), h('div', { class: 'muted', text: `${dayOf(run.t)}, ${clock(run.t)}` })];
+  run.duel ? h('div', { text: vs(run) }) : '', h('div', { text: extra }), h('div', { class: 'muted', text: `${dayOf(run.t)}, ${clock(run.t)}` })];
 
 // One line per run. o: { pts(run) -> [[ms, value]...], miss(run), yms (y is time), at(ms, value) -> tip line, aria, empty }
 function drawRuns(el, runs, o) {
@@ -1221,10 +1308,10 @@ function drawRuns(el, runs, o) {
   const lines = s('g'), groups = new Map(), geo = []; svg.append(lines);
   for (const { run, d } of data.slice().sort((a, b) => b.run.rank - a.run.rank)) { // strongest on top
     const pts = d.map(([a, b]) => [x(a), y(b)]), look = lookOf(run.player);
-    const g = s('g', { class: `run${run.rank < 3 ? ' top' : ''}`, style: `--o:${run.o};--w:${run.w}${look ? `;--c:${look.color}` : ''}` }, [
-      s('path', { d: pts.map(([a, b], i) => `${i ? 'L' : 'M'}${a.toFixed(1)},${b.toFixed(1)}`).join('') }),
+    const g = s('g', { class: `run${run.rank < 3 ? ' top' : ''}${run.duel ? ' duel' : ''}`, style: `--o:${run.o};--w:${run.w}${look ? `;--c:${look.color}` : ''}` }, [
+      ...runPath(pts),
       ...o.miss(run).map(([a, b]) => s('circle', { class: 'miss', cx: x(a), cy: y(b), r: 2.75 })),
-      s('circle', { class: 'end', cx: pts.at(-1)[0], cy: pts.at(-1)[1], r: 2.75 })]);
+      endMark(run, ...pts.at(-1))]);
     lines.append(g); groups.set(run.id, g); geo.push({ id: run.id, run, pts, bonus: run.rank < 3 ? 2 : 0 });
   }
   lineHover(el, svg, W, geo, { spot: ruSpot, tip: (g, px, py) => runTip(g.run, o.at(x.inv(px), y.inv(py))),
@@ -1298,10 +1385,10 @@ function drawTime(el, runs, pinned) {
     let prev = null, named = -Infinity;
     for (const run of g.runs) {
       const pts = run.real.map(([a, b]) => [g.x(run.start + a), y(b)]), look = lookOf(run.player), [ex, ey] = pts.at(-1);
-      const node = s('g', { class: `run${run.left ? ' left' : ''}`, style: `--o:${pinned && run.player !== pinned ? 0.12 : 1};--w:1.75${look ? `;--c:${look.color}` : ''}` }, [
-        s('path', { d: pts.map(([a, b], i) => `${i ? 'L' : 'M'}${a.toFixed(1)},${b.toFixed(1)}`).join('') }),
+      const node = s('g', { class: `run${run.left ? ' left' : ''}${run.duel ? ' duel' : ''}`, style: `--o:${pinned && run.player !== pinned ? 0.12 : 1};--w:1.75${look ? `;--c:${look.color}` : ''}` }, [
+        ...runPath(pts),
         ...run.rmiss.map(([a, b]) => s('circle', { class: 'miss', cx: g.x(run.start + a), cy: y(b), r: 2.5 })),
-        s('circle', { class: 'end', cx: ex, cy: ey, r: 2.75 })]);
+        endMark(run, ex, ey)]);
       const name = prev !== run.player || ex - named > NAMEPX || shared.has(run.player) ? short(run.player) : null; // prev, named: the last name drawn; always named when its colour is shared
       for (const nm of name ? [name, null] : [null]) {
         const w = ((nm ? nm.length + 1 : 0) + String(run.score).length) * 6.4 + 2, r = Math.max(ex + 3, w + 2), box = [r - w, ey - 19, r, ey - 5];
@@ -1318,7 +1405,7 @@ function drawTime(el, runs, pinned) {
       const run = v.run, t = Math.min(run.start + run.dur, Math.max(run.start, v.seg.inv(px))), at = t - run.start;
       const sv = run.solves.filter((q) => q.t <= at + 1).at(-1), n = t >= run.start + run.dur - 1 ? run.score : sv?.k ?? 0;
       return [h('div', {}, [swatch(run.player), h('b', { text: run.player })]),
-        h('div', { text: `${modeName(run.mode)} ${run.score}${run.left ? ' · left early' : ''}${run.late ? ' · posted late' : ''} · started ${when(run.start)}` }),
+        h('div', { text: `${modeName(run.mode)} ${run.score}${run.left ? ' · left early' : ''}${run.late ? ' · posted late' : ''} · started ${when(run.start)}` }), run.duel ? h('div', { text: vs(run) }) : '',
         h('div', {}, [h('b', { text: `${n} solved` }), ` at ${clockS(t)}, ${mmss(at)} in`]),
         h('div', { class: 'muted', text: sv ? `just solved: ${sv.p.id}${sv.p.rating != null ? `, rated ${sv.p.rating}` : ''}, in ${secs(sv.p.ms)}` : 'nothing solved yet' })];
     },
@@ -1340,11 +1427,11 @@ function renderRushPlayers(D) {
   tbl.tHead.replaceChildren(h('tr', {}, [h('th', { text: 'Player' }), h('th', { class: 'num', text: 'Rush runs' }), h('th', { class: 'num', text: 'Best Rush' }),
     h('th', { class: 'num', text: 'Streak runs' }), h('th', { class: 'num', text: 'Best Streak' }), h('th', { text: 'Last played' })]));
   const now = Date.now();
-  const runs = (m) => h('td', { class: 'num' }, m.runs + m.left ? [String(m.runs), m.left ? h('span', { class: 'd', text: `+${m.left} left early` }) : null] : '·');
+  const runs = (m, n) => h('td', { class: 'num' }, m.runs + m.left ? [String(m.runs), m.left ? h('span', { class: 'd', text: `+${m.left} left early` }) : null, n ? h('span', { class: 'd', text: pl(n, 'duel') }) : null] : '·');
   const best = (m) => h('td', { class: 'num' }, m.best == null ? '·' : [h('b', { text: String(m.best) }), h('span', { class: 'd', text: when(m.bestT) })]);
-  tbl.tBodies[0].replaceChildren(...D.players.slice().sort((a, b) => (b.rush.best ?? -1) - (a.rush.best ?? -1) || b.last - a.last).map((p) =>
+  tbl.tBodies[0].replaceChildren(...D.players.filter((p) => p.rush.runs + p.rush.left + p.streak.runs + p.streak.left).sort((a, b) => (b.rush.best ?? -1) - (a.rush.best ?? -1) || b.last - a.last).map((p) =>
     h('tr', { class: `click${p.player === state.pick ? ' on' : ''}`, onclick: () => pin(p.player), title: p.kind === 'guest' ? 'guest (no account)' : null }, [
-      h('td', { class: p.kind === 'guest' ? 'g' : null }, [swatch(p.player), p.player]), runs(p.rush), best(p.rush), runs(p.streak), best(p.streak),
+      h('td', { class: p.kind === 'guest' ? 'g' : null }, [swatch(p.player), p.player]), runs(p.rush, p.duels), best(p.rush), runs(p.streak), best(p.streak),
       h('td', { class: 'muted', text: now - p.last < HOUR ? ago(now - p.last) : when(p.last) })])));
 }
 
@@ -1392,11 +1479,11 @@ function drawThink(el, runs, pinned) {
       q3: ok.length >= 5 ? quant(ok, 0.75) : null, bmed: bad.length >= 3 ? quant(bad, 0.5) : null });
   }
   const hits = [];
-  for (const q of pts) if (q.ok) { const px = x(q.r), py = y(q.v); svg.append(s('circle', { class: 'tc', cx: px, cy: py, r: 2 })); hits.push({ px, py, q }); }
+  for (const q of pts) if (q.ok) { const px = x(q.r), py = y(q.v); svg.append(s('circle', { class: q.run.duel ? 'tc duel' : 'tc', cx: px, cy: py, r: 2 })); hits.push({ px, py, q }); }
   const mid = bands.filter((b) => b.med != null);
   if (mid.length > 1) svg.append(s('path', { class: 'rib', d: mid.map((b, i) => `${i ? 'L' : 'M'}${b.cx.toFixed(1)},${y(b.q3).toFixed(1)}`).join('') +
     mid.slice().reverse().map((b) => `L${b.cx.toFixed(1)},${y(b.q1).toFixed(1)}`).join('') + 'Z' }));
-  for (const q of pts) if (!q.ok) { const px = x(q.r), py = y(q.v); svg.append(s('path', { class: 'tw', d: `M${px - 3},${py - 3}l6,6m0,-6l-6,6` })); hits.push({ px, py, q }); }
+  for (const q of pts) if (!q.ok) { const px = x(q.r), py = y(q.v); svg.append(s('path', { class: 'tw', d: q.run.duel ? `M${px - 4},${py}h8M${px},${py - 4}v8` : `M${px - 3},${py - 3}l6,6m0,-6l-6,6` })); hits.push({ px, py, q }); }
   if (mid.length > 1) svg.append(s('path', { class: 'med', d: mid.map((b, i) => `${i ? 'L' : 'M'}${b.cx.toFixed(1)},${y(b.med).toFixed(1)}`).join('') }));
   for (const b of bands) {
     if (b.bmed != null) { const py = y(b.bmed); svg.append(s('path', { class: 'bmed', d: `M${b.cx},${py - 5}l5,5l-5,5l-5,-5Z` })); hits.push({ px: b.cx, py, band: b }); }
@@ -1412,7 +1499,7 @@ function drawThink(el, runs, pinned) {
       h('div', {}, [h('span', { class: q.ok ? 'ok' : 'bad', text: q.ok ? '✓ correct' : '✗ wrong' }), ` ${q.m.ptn ?? ''} · move ${q.m.n + 1}`]),
       h('div', { text: `${secs(q.m.first)} to first touch, ${secs(q.m.held ?? q.m.ms)} to the move` }),
       h('div', { class: 'muted', text: `${q.p.id} · rated ${q.p.rating}${q.m.clock != null ? ` · ${mmss(q.m.clock)} left` : ''}` }),
-      h('div', { class: 'muted', text: when(q.run.t) })];
+      h('div', { class: 'muted', text: `${q.run.duel ? `${vs(q.run)} · ` : ''}${when(q.run.t)}` })];
   }, 16);
 }
 
@@ -1469,7 +1556,7 @@ function renderOdds(rows) {
     tbl.tBodies[0].replaceChildren(...(list.length ? list.map((z) => h('tr', {}, [
       h('td', {}, h('a', { href: puzzleUrl(z.id), target: '_blank', rel: 'noopener', text: z.id })), h('td', { class: 'num', text: String(z.rating) }),
       h('td', { class: 'res-cell' }, z.rows.map((q) => h('span', { class: `who-r${!q.y && !q.run.adj ? ' faint' : ''}${q.run.kind === 'guest' ? ' g' : ''}`,
-        title: `${q.run.player} (${q.run.ur}), ${odds(q.e)} predicted, ${when(q.run.t)}${q.p.wrong ? `, played ${q.p.wrong}` : ''}${!q.y && !q.run.adj ? ' (before off-line moves were judged: may be a winning move outside the line)' : ''}` },
+        title: `${q.run.player} (${q.run.ur})${q.run.duel ? ', duel' : ''}, ${odds(q.e)} predicted, ${when(q.run.t)}${q.p.wrong ? `, played ${q.p.wrong}` : ''}${!q.y && !q.run.adj ? ' (before off-line moves were judged: may be a winning move outside the line)' : ''}` },
       [h('span', { class: q.y ? 'ok' : 'bad', text: q.y ? '✓' : '✗' }), h('span', { text: who(q.run.player) })]))),
       h('td', { class: 'num', text: odds(z.e / z.rows.length) })])) : [h('tr', {}, h('td', { colspan: 4, class: 'muted', text: none }))]));
   };
@@ -1503,19 +1590,25 @@ function renderOff(runs) {
 
 // One run: its puzzles in order.
 function renderRun() {
-  const all = state.rush.runs.filter((r) => r.mode === state.rmode), pick = $('#ru-pick');
+  const all = filtered(), pick = $('#ru-pick');
   const run = all.find((r) => r.id === state.rsel) ?? all.at(-1);
   if (state.rsel != null && run?.id !== state.rsel) state.rsel = null;
-  pick.replaceChildren(...all.slice().reverse().map((r) => new Option(`${when(r.t)} · ${short(r.player)} · ${r.score}${r.left ? ' (left early)' : ''}`, r.id)));
+  pick.replaceChildren(...all.slice().reverse().map((r) => new Option(`${when(r.t)} · ${short(r.player)} · ${r.duel ? vs(r) : r.score}${r.left ? ' (left early)' : ''}`, r.id)));
   if (run) pick.value = run.id;
   pick.onchange = () => { state.rsel = +pick.value; renderRun(); ruSpot(null); ru.reveal?.(state.rsel); };
-  const line = $('#ru-runline'), strip = $('#ru-strip'), tbl = $('#ru-run');
+  const line = $('#ru-runline'), held = line.contains(document.activeElement), strip = $('#ru-strip'), tbl = $('#ru-run');
   strip.replaceChildren(); tbl.tHead.replaceChildren(); tbl.tBodies[0].replaceChildren(); line.replaceChildren();
   if (!run) { line.textContent = `No ${modeName(state.rmode)} runs yet.`; return; }
   line.append(swatch(run.player) ?? '', h('b', { text: run.player }),
     ` · ${modeName(run.mode)} ${run.score} · ${pl(run.moves, 'move')}, ${pl(run.errors, 'mistake')} · ${run.mode === 'rush' ? `best combo ${run.combo} · ${mmss(run.clockMs)} on the clock` : `${mmss(run.clockMs)} played`}` + // Streak has no combo and no clock
     `${run.paused ? ` (+${secs(run.paused)} engine)` : ''}${run.ur != null ? ` · rated ${run.ur}` : ''}${run.input ? ` · ${run.input}, ${run.width}` : ''}${run.confirm ? ', confirms moves' : ''}` +
     `${run.left ? ' · left early' : ''}${run.late ? ' · posted late' : ''}${run.adj ? '' : ' · before off-line moves were judged'}`);
+  if (run.duel) {
+    const [, name, , score, left] = run.duel, mate = run.mate != null && state.rush.runs.find((r) => r.id === run.mate);
+    line.append(' · ', h('span', { class: 'tag', text: 'Duel' }), ...(name == null ? [] : [h('b', { text: `${run.score}–${score ?? '?'}` }), ' v ', swatch(name) ?? '',
+      mate ? h('button', { class: 'who-link', text: name, title: 'Their run', onclick: () => { state.rsel = mate.id; renderRun(); ruSpot(null); ru.reveal?.(mate.id); } }) : h('b', { text: name }), left ? ' (left early)' : '']));
+    if (held) $('#ru-runline .who-link')?.focus({ preventScroll: true });
+  }
   const pz = run.pz, cls = (p) => (p.st === 1 ? 'ok' : p.st === 0 ? 'bad' : 'na');
   const cols = ['#', 'Puzzle', 'Rated', 'Result', 'Time', 'First touch', 'Moves', run.mode === 'rush' ? 'Combo' : null, run.mode === 'rush' ? 'Clock left' : null].filter(Boolean);
   tbl.tHead.replaceChildren(h('tr', {}, cols.map((t, i) => h('th', { class: [0, 2, 4, 5, 6, 7, 8].includes(i) ? 'num' : null, text: t }))));
@@ -1590,7 +1683,14 @@ function renderRun() {
   svg.addEventListener('pointerleave', () => { cross.style.opacity = 0; tip.style.opacity = 0; light(null); });
 }
 
+const SEGS = ['#ru-duel', '#ru-mode', '#ru-think-seg'];
+// Draws the Rush section; a button of its that had the keyboard keeps it.
 function renderRush() {
+  const f = document.activeElement, seg = SEGS.find((q) => $(q).contains(f)), i = seg ? [...$(seg).children].indexOf(f) : -1;
+  drawRush();
+  if (i >= 0) $(seg).children[i]?.focus({ preventScroll: true });
+}
+function drawRush() {
   const D = state.rush, body = $('#ru-body'), empty = $('#ru-empty');
   if (!D || !D.total) {
     body.hidden = true; empty.hidden = false; $('#ru-count').textContent = ''; $('#ru-mode').replaceChildren();
@@ -1598,8 +1698,17 @@ function renderRush() {
     return;
   }
   body.hidden = false; empty.hidden = true;
-  $('#ru-count').textContent = `${pl(D.total, 'run')} · ${pl(D.players.length, 'player')}${D.total > D.shown ? ` · everything below the players table uses the latest ${D.shown}` : ''}`;
+  $('#ru-count').textContent = `${pl(D.total, 'run')} · ${pl(D.players.filter((p) => p.rush.runs + p.rush.left + p.streak.runs + p.streak.left).length, 'player')}${D.total > D.shown ? ` · everything below the players table uses the latest ${D.shown}` : ''}`;
   const count = (m) => D.runs.filter((r) => r.mode === m).length;
+  const mix = $('#ru-duel'), rush = D.runs.filter((r) => r.mode === 'rush'), nd = rush.filter((r) => r.duel).length;
+  mix.hidden = state.rmode === 'streak' || !nd;
+  mix.replaceChildren(...[['all', 'All', rush.length], ['solo', 'Solo', rush.length - nd], ['duel', 'Duel', nd]].map(([k, name, n]) => h('button', { 'aria-pressed': String(k === state.rduel), text: `${name} ${n}`,
+    onclick: () => { state.rduel = k; state.rsel = null; ru.tpos = null; try { localStorage.setItem('tp-rduel', k); } catch {} renderRush(); } })));
+  for (const el of document.querySelectorAll('#rush .dk')) {
+    el.hidden = mix.hidden;
+    el.replaceChildren(...['solo', 'duel'].map((k) => h('span', {}, [s('svg', { width: 30, height: 12, 'aria-hidden': 'true' }, [s('path', { d: 'M1,6H24', class: k === 'duel' ? 'dash' : null }), k === 'duel' ? s('polygon', { points: '25,1.5 29.5,6 25,10.5 20.5,6' }) : s('circle', { cx: 25, cy: 6, r: 2.75 })]), k])));
+  }
+  $('#rush .dk-th').hidden = mix.hidden;
   $('#ru-mode').replaceChildren(...['rush', 'streak'].map((k) => h('button', { 'aria-pressed': String(k === state.rmode), text: `${modeName(k)} ${count(k)}`,
     onclick: () => { state.rmode = k; state.rsel = null; ru.tpos = null; try { localStorage.setItem('tp-rmode', k); } catch {} renderRush(); } })));
   $('#ru-think-seg').replaceChildren(...Object.entries(THINK).map(([k, [label]]) => h('button', { 'aria-pressed': String(k === state.rthink), text: label,
@@ -1634,6 +1743,9 @@ async function pollRush() {
     state.rush = d; state.retag = r.headers.get('etag'); state.rushErr = '';
   } catch { if (state.rush) return; state.rushErr = r ? 'http' : 'net'; } // 'http': the server answered, with an error; 'net': it didn't answer
   renderRush();
+  if (!state.drawn) return;
+  const ps = players(state.rows, tMin()); // the figures, who is here and the latest have the runs in them too
+  renderStats(); renderNow(ps); renderPlayers(ps); renderRecent(); markSeen();
 }
 
 // ---------- page ----------
@@ -1643,21 +1755,23 @@ function renderControls(ps) {
   const pick = $('#pick');
   const sorted = ps.slice().sort((a, b) => (a.kind === b.kind ? b.last - a.last : a.kind === 'account' ? -1 : 1));
   pick.replaceChildren(new Option('nobody', ''), ...sorted.map((p) => new Option(`${p.player} (${p.rating})`, p.player)));
+  if (state.pick && !ps.some((p) => p.player === state.pick)) pick.append(new Option(`${state.pick} (Rush)`, state.pick));
   pick.value = state.pick;
 }
+function markSeen() { state.seen = new Set(state.rows.map(key)); if (state.rush) { state.seen.add('rush'); for (const r of feed().items) if (r.rush) state.seen.add(runKey(r)); } }
 function render(clockOnly) { // clockOnly: the once-a-minute refresh of relative times, with no new data
   const ps = players(state.rows, tMin());
-  if (state.pick && !ps.some((p) => p.player === state.pick)) state.pick = '';
+  if (state.pick && state.rush && !ps.some((p) => p.player === state.pick) && !state.rush.players.some((p) => p.player === state.pick)) state.pick = '';
   state.slot = slots(ps);
   renderControls(ps);
-  renderStats(ps);
+  renderStats();
   renderNow(ps);
   drawRating();
   renderPlayers(ps);
   renderRecent();
   renderPuzzles();
   if (!clockOnly) renderRush(); else if (state.rush?.total) renderRushPlayers(state.rush); // a full redraw would drop a hover for nothing
-  state.seen = new Set(state.rows.map(key));
+  markSeen();
   state.drawn = Date.now();
 }
 
@@ -1668,7 +1782,7 @@ async function poll() {
   // down: why this poll brought nothing. 'net': no answer (the server or the tailnet is down); 'http': it answered with an error
   state.down = !r ? 'net' : r.status === 304 || d ? '' : 'http';
   try {
-    if (r?.status === 304) { state.lastOk = Date.now(); if (Date.now() - state.drawn > 60e3) render(true); else if (state.drawn) renderStats(players(state.rows, tMin())); }
+    if (r?.status === 304) { state.lastOk = Date.now(); if (Date.now() - state.drawn > 60e3) render(true); else if (state.drawn) renderStats(); }
     else if (d) {
       state.rows = d.rows; state.accounts = d.accounts || null; state.puzzles = d.puzzles || null; state.etag = r.headers.get('etag'); state.lastOk = Date.now();
       render();
@@ -1681,8 +1795,8 @@ function tick() {
   const el = $('#status'), txt = el.lastElementChild;
   const http = state.down === 'http';
   if (!state.lastOk) { txt.textContent = http ? 'server error, see the server log' : 'can’t reach the server'; el.className = 'stale'; return; }
-  const age = Date.now() - state.lastOk, last = state.rows.at(-1), dur = ago(age).replace(' ago', '');
-  txt.textContent = age > 60e3 ? (http ? `server error for ${dur}, see the server log` : `server unreachable for ${dur}`) : last ? `live · last attempt ${ago(Date.now() - last.t)}` : 'live · no attempts yet';
+  const age = Date.now() - state.lastOk, last = feed().items.at(-1), dur = ago(age).replace(' ago', '');
+  txt.textContent = age > 60e3 ? (http ? `server error for ${dur}, see the server log` : `server unreachable for ${dur}`) : last ? `live · last played ${ago(Date.now() - last.t)}` : 'live · no attempts yet';
   el.className = age > 60e3 ? 'stale' : '';
 }
 try { state.pick = localStorage.getItem('tp-pick') || ''; } catch {}
