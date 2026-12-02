@@ -22,4 +22,4 @@ LABEL="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo detached)@$(git rev
 [ -n "$(git status --porcelain --untracked-files=no -- public shared 2>/dev/null)" ] && LABEL="$LABEL-dirty"
 API=https://api.tinue.me
 for a in "$@"; do case "$a" in --*) ;; *) API= ;; esac; done
-SITE_URL="${SITE_URL:-https://tinue.me/beta/}" NAME=tinue-beta STUBS=none DUEL=1 BETA="$LABEL" SITE="$SITE" sh scripts/build-static.sh "$@" ${API:+"$API"}
+SITE_URL="${SITE_URL:-https://tinue.me/beta/}" NAME=tinue-beta STUBS=none BETA="$LABEL" SITE="$SITE" sh scripts/build-static.sh "$@" ${API:+"$API"}
