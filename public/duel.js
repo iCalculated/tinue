@@ -1,7 +1,8 @@
 // A live Rush duel (#/rush/<code>): the lobby, the countdown, the other player's strip and the result. The run itself is
 // Rush's (rush.js duelKit), on the board and by the rules of a solo one; the room is the server's (server/duel.js), asked
 // by short polls: one request at a time, one every second or so. What a poll says is absolute (the whole progress), so a
-// lost one costs nothing. Nothing here is rated, and nothing reaches the solo history, bests or queue.
+// lost one costs nothing. Nothing here is rated. The run goes to Recent runs as a solo one does (keepRun), and counts for
+// the bests when the server says so (post).
 import * as D from './duel-rules.js';
 import { resultView } from './duel-result.js';
 
@@ -226,7 +227,7 @@ function tickCount(c, g) {
 // told why (elsewhere) or by the result. What it had is kept by the room, not shown.
 function stopped() {
   const c = C, x = c.run;
-  if (x && !x.ended) { x.gone = 'left'; c.gone = true; K.R.end(x.run, performance.now()); keepRec(c, x); sendResult(c, x); x.ended = true; }
+  if (x && !x.ended) { x.gone = 'left'; c.gone = true; K.R.end(x.run, performance.now()); keepRec(c, x); keepRun(c, x); sendResult(c, x); x.ended = true; }
   dropBoard(); c.play = 'ended'; c.taken = true;
 }
 // The board back, and the run screen as it was for solo runs.
@@ -262,9 +263,9 @@ function strip() {
 }
 // The page is being left (or closed) in the middle of a run.
 function left(c, s, closing = false) {
-  if (K.timedOut(s)) { s.gone = 'ended'; s.ended = true; c.gone = false; c.play = 'ended'; keepRec(c, s); sendResult(c, s, true); if (closing) K.beacon?.(URL_, { page: PAGE, ...guest(), op: 'poll', code: c.code, seat: c.seat, n: ++asked, ...progressBody(c) }); return; } // (its clock had run out: a finished run)
+  if (K.timedOut(s)) { s.gone = 'ended'; s.ended = true; c.gone = false; c.play = 'ended'; keepRec(c, s); keepRun(c, s); sendResult(c, s, true); if (closing) K.beacon?.(URL_, { page: PAGE, ...guest(), op: 'poll', code: c.code, seat: c.seat, n: ++asked, ...progressBody(c) }); return; } // (its clock had run out: a finished run)
   s.gone = 'left';
-  c.gone = true; keepRec(c, s);
+  c.gone = true; keepRec(c, s); keepRun(c, s);
   const body = { op: 'leave', code: c.code, seat: c.seat, ...progressBody(c) };
   call(body, { keepalive: true }).catch(() => {});
   if (closing) K.beacon?.(URL_, { page: PAGE, ...guest(), ...body });
@@ -272,7 +273,7 @@ function left(c, s, closing = false) {
 // The run's end beat is over (or the board died: told to the room as left).
 function ended(c, s) {
   if (C !== c) return;
-  c.play = 'ended'; c.key = null; keepRec(c, s);
+  c.play = 'ended'; c.key = null; keepRec(c, s); keepRun(c, s);
   plain();
   if (!s.gone) sendResult(c, s);
   if (s.boardDown) c.down = true;
@@ -315,7 +316,8 @@ function result() {
     C.view = resultView(K);
   }
   text('#duel-h', D.headText(o.win));
-  set('#duel-notes', `${o.by === 'errors' ? '<p class="muted flush">Decided on mistakes.</p>' : ''}${s.prov ? b.run.over === 'left' ? `<p class="muted flush">${K.esc(nameOf(b))} lost connection. Score may change.</p>` : '' : ''}${C.down ? `<p class="rush-err">${K.esc(K.SAYS.stopped)}</p>` : ''}`);
+  if (!s.prov) K.tellDuel({ id: runId(C, s.round), ...(a.run.over === 'left' ? { left: true } : {}), s: [a.run.score, b.run.score], ...(b.name ? { name: b.name } : {}) });
+  set('#duel-notes', `${C.nb?.round === s.round ? `<p class="rush-newbest flush" role="status">${K.R.newBestText(C.nb.nb)}</p>` : ''}${o.by === 'errors' ? '<p class="muted flush">Decided on mistakes.</p>' : ''}${s.prov ? b.run.over === 'left' ? `<p class="muted flush">${K.esc(nameOf(b))} lost connection. Score may change.</p>` : '' : ''}${C.down ? `<p class="rush-err">${K.esc(K.SAYS.stopped)}</p>` : ''}`);
   set('#duel-vs', [[a, 'you', 'You'], [b, 'them', nameOf(b)]].map(([x, cls, name]) => `<div class="${cls}"><span class="duel-name">${K.esc(name)}</span><b>${x.run.score}<span class="sr-only"> solved</span></b>${D.leftText(x.run) ? `<small>${D.leftText(x.run)}</small>` : ''}</div>`).join(''));
   // (provisional: this player's own run and puzzles; the other's lane waits, and is filled in when it is known)
   const own = s.prov ? s.own ?? ownRun() : null, run = own ? { ...a.run, ...own, ids: undefined } : a.run, ids = own?.ids ?? s.ids ?? [];
@@ -342,6 +344,17 @@ function ownRun() {
 const RUN = 'tinue.duelRun';
 function keepRec(c, s) {
   try { c.rec = { code: c.code, round: c.round, rec: K.R.recordOf(s.run, s.puzzles, Date.now()) }; sessionStorage.setItem(RUN, JSON.stringify(c.rec)); } catch {}
+}
+// The run in Recent runs, once a round and seat: finished, or left with what was finished. Its scores and the other's name
+// come with the final result (result()). One the board ended isn't kept, as a solo one isn't.
+const runId = (c, round) => `${c.code.slice(0, 8)}/${round}/${c.s.me}`;
+function keepRun(c, s) {
+  if (s.boardDown) return;
+  try {
+    const run = { ...s.run, results: s.gone === 'left' ? s.run.results.filter((x) => !x.unfinished) : s.run.results };
+    K.R.end(run, performance.now());
+    K.saveDuel({ ...K.R.recordOf(run, s.puzzles, Date.now()), duel: { id: runId(c, c.round), ...(s.gone === 'left' ? { left: true } : {}) } });
+  } catch (e) { console.warn(e); }
 }
 function puzzlesOf(ids, mine) {
   const c = C, r = c.s.round;
@@ -489,6 +502,8 @@ async function post(body, keepalive = false, timeout) {
   try { r = await K.api(URL_ + '/result', body, { quiet: true, keepalive, timeout }); } catch { failed = true; }
   if (K.R.postOutcome(r, failed) === 'keep') return failed ? null : false;
   writeQ(without(body.run));
+  if (r.best) K.counted(r);
+  if (C && r.newBest && C.code === body.code) { C.nb = { round: body.round, nb: r.newBest }; if (C.key === 'result' + body.round) result(); }
   if (C) soon();
   return true;
 }

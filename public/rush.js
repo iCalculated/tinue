@@ -258,9 +258,13 @@ async function renderStart() {
   if ($('#rush-duel-go')) $('#rush-duel-go').onclick = startDuel;
   renderRecent();
   flushQueue().then(topUp); // (the queue first: a post is worth more than a spare)
-  const g = gen;
+  boards();
+}
+// Your best and Top scores on the start screen.
+async function boards() {
+  const mode = modeChoice(), g = gen;
   const [best, top] = await Promise.all([bestFor(), api(`/api/rush/top?mode=${mode}&size=${R.SIZE}`, topBody(), { quiet: true }).catch(() => null)]);
-  if (g !== gen || $('#rush-best') == null || st) return;
+  if (g !== gen || $('#rush-best') == null || st || mode !== modeChoice()) return;
   $('#rush-best').innerHTML = `<h2>Your best</h2>${bestTable(best?.[mode])}`;
   $('#rush-top').innerHTML = `<h2>Top scores</h2>` + (top?.top?.length
     ? `<ol class="rush-toplist">${top.top.map((t) => `<li class="${t.named ? '' : 'guest'}${t.you ? ' you' : ''}"><span>${esc(t.name)}${t.you ? ' <em>you</em>' : ''}</span><b>${t.score}</b></li>`).join('')}</ol>`
@@ -360,7 +364,7 @@ function renderRecent(asking = false) {
   el.classList.toggle('hidden', !list.length);
   if (!list.length) { el.innerHTML = ''; return; }
   el.innerHTML = `<h2>Recent runs</h2><ol class="rush-recent">${list.map((r, i) => `<li><button type="button" class="rush-recent-row" data-i="${i}" aria-label="${esc(R.recentLabel(r, when(r.t)))}">
-    <span class="muted">${esc(when(r.t))}</span><span>${MODE[r.mode].name}</span><b>${r.score}</b><span class="muted">${r.mode === 'rush' ? pct(r.sum.accuracy) : ''}</span></button></li>`).join('')}</ol>
+    <span class="muted">${esc(when(r.t))}</span><span>${MODE[r.mode].name}</span><b>${r.score}</b><span class="muted">${r.mode === 'rush' ? pct(r.sum.accuracy) : ''}</span>${R.duelText(r) ? `<small>${esc(R.duelText(r))}</small>` : ''}</button></li>`).join('')}</ol>
     <p class="rush-clear flush">${asking ? 'Clear all recent runs? <button type="button" class="link" id="rush-clear-yes">Clear</button> <button type="button" class="link" id="rush-clear-no">Keep</button>'
       : '<button type="button" class="link" id="rush-clear">Clear history</button>'}</p>`;
   for (const b of el.querySelectorAll('.rush-recent-row')) b.onclick = () => { const r = list[+b.dataset.i]; if (r) showEnd(r, null, +b.dataset.i); };
@@ -374,6 +378,10 @@ function saveRun(rec) {
   if (!rec.puzzles.length) return; // nothing was played (an empty pool)
   try { store.set(HIST_KEY, R.addRun(store.get(HIST_KEY, []), rec)); } catch {}
 }
+
+// A duel's run, once (duel.js): kept when it ends, and told what its room says later.
+const saveDuel = (rec) => { if (rec.puzzles.length) try { store.set(HIST_KEY, R.addDuel(store.get(HIST_KEY, []), rec)); } catch {} };
+const tellDuel = (duel) => { try { const l = R.tellDuel(store.get(HIST_KEY, []), duel); if (l) store.set(HIST_KEY, l); } catch {} };
 
 const bestTable = (b) => (b?.today == null && b?.week == null && b?.all == null ? '<p class="muted flush">No runs yet.</p>' : `<dl class="rush-best">${[['today', 'Today'], ['week', 'This week'], ['all', 'All time']].map(([k, l]) =>
   `<div><dt>${l}</dt><dd>${b?.[k] ?? '–'}</dd></div>`).join('')}</dl>`);
@@ -471,6 +479,9 @@ const duelKit = { $, esc, R, api, beacon, store, gid: guestId, section, SAYS, fl
   // The board goes back; nothing of a run is left here.
   end() { if (st?.duel) { sound.dropLater(); if (st.cur?.adj) stopAdj(st.cur, 'left'); clearInterval(st.timer); st = null; dropHeld(); } board.ui({ disableBoard: true }); board.giveBack(); },
   home() { if (location.hash === '#/rush') renderStart(); else location.hash = '#/rush'; },
+  // its run in Recent runs, and as one of the player's best (r: the server's answer)
+  saveDuel, tellDuel,
+  counted(r) { try { keepBest(r); } catch {} if (!$('#rush-start').classList.contains('hidden') && !view.classList.contains('hidden') && !st) boards(); },
   // the end screen's cards and their dialog, for the duel's result (o: cardHTML, lookBack)
   card: cardHTML, lookBack, pic: picHTML, paintTheme, sec: (ms) => sec(ms),
 };
@@ -993,7 +1004,7 @@ async function endRun(wrong = null, played = false) {
   if (!wrong && !s.gone && !s.boardDown) sound.later('rushEnd', Math.max(0, (s.wrongAt ?? -1e9) + 250 - performance.now(), (s.goodAt ?? -1e9) + 80 - performance.now()));
   await new Promise((r) => setTimeout(r, END_BEAT_MS));
   if (wrong && !s.gone && st === s) sound.play('rushEnd');
-  if (s.duel) { if (st === s) { board.giveBack(); st = null; } return s.duel.ended(s); } // (a duel's is kept by its room only)
+  if (s.duel) { if (st === s) { board.giveBack(); st = null; } return s.duel.ended(s); } // (duel.js keeps it, and its room)
   if (s.gone !== 'left' && !s.boardDown) saveRun(rec); // kept whether or not the post below succeeds (a run left unfinished isn't one)
   if (st === s) board.giveBack();
   if (st === s) showEnd(rec, s);
@@ -1025,7 +1036,7 @@ function showEnd(rec, s, at = null, was = null) {
     : [['Hardest solved', sum.highest ?? '–'], ['Time played', sec(played)]];
   const hint = window.matchMedia?.('(hover: hover)').matches ? 'Click a puzzle to see it larger.' : 'Tap a puzzle to see it larger.';
   $('#rush-end').innerHTML = (s ? `<h1 tabindex="-1">${s.boardDown ? 'Run ended' : mode === 'rush' ? 'Time’s up' : 'Streak over'}</h1>
-    <p class="rush-newbest" id="rush-newbest" aria-live="polite"></p>` : `<h1 tabindex="-1">${MODE[mode].name}</h1><p class="rush-newbest rush-when">${esc(when(rec.t))}</p>`) + `
+    <p class="rush-newbest" id="rush-newbest" aria-live="polite"></p>` : `<h1 tabindex="-1">${MODE[mode].name}</h1><p class="rush-newbest rush-when">${esc([when(rec.t), R.duelText(rec)].filter(Boolean).join(' · '))}</p>`) + `
     <p class="rush-hero"><span>${mode === 'rush' ? 'Score' : 'Streak'}</span><b>${sum.score}</b></p>
     <dl class="rush-stats">${stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
     <div class="rush-row">${s ? '<button type="button" class="primary" id="rush-again">Play again</button>' : ''}<button type="button" id="rush-back">Back</button></div>

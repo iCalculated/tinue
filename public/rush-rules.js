@@ -444,7 +444,17 @@ export const newBestText = (nb) => ({ all: 'New all-time best', week: 'New best 
 export function recentLabel(rec, when) {
   if (rec.mode !== 'rush') return `Streak, ${rec.score}, ${when}`;
   const a = rec.sum?.accuracy;
-  return `Rush, ${rec.score} solved, ${a == null ? 'no' : Math.round(a * 100) + '%'} accuracy, ${when}`;
+  const d = duelText(rec);
+  return `Rush, ${rec.score} solved, ${a == null ? 'no' : Math.round(a * 100) + '%'} accuracy, ${when}${d ? `, ${d}` : ''}`;
+}
+// A duel's run (recordOf, with duel: { id: its room's, round's and seat's, left? (it was left), s? ([own, other's] score,
+// once both are final), name? (the other's; a guest's has none) }) in words: 'Duel, 3–4 vs Ann', 'Duel, left', ''.
+// Whatever else is stored there reads as less, never as an error.
+export function duelText(rec) {
+  const d = rec?.duel;
+  if (!d || typeof d !== 'object') return '';
+  const s = Array.isArray(d.s) && d.s.length === 2 && d.s.every(Number.isInteger) ? `${d.s[0]}–${d.s[1]} vs ${str(d.name, 40) ? d.name : 'Guest'}` : '';
+  return ['Duel', d.left === true ? 'left' : '', s].filter(Boolean).join(', ');
 }
 
 // ---------- looking back (the end screen's list) ----------
@@ -598,6 +608,16 @@ export function trimHistory(list, max = HIST_MAX, chars = HIST_CHARS) {
   return out;
 }
 export const addRun = (raw, rec) => trimHistory(historyOf([rec, ...(Array.isArray(raw) ? raw : [])]));
+// A duel's run, once: kept in place of the same one (and with its time), were it kept already.
+export function addDuel(raw, rec) {
+  const list = Array.isArray(raw) ? raw : [], was = list.find((x) => x?.duel?.id === rec.duel.id);
+  return addRun(list.filter((x) => x !== was), was ? { ...rec, t: num(was.t) ? was.t : rec.t, duel: { ...was.duel, ...rec.duel } } : rec);
+}
+// What the room says of it, on the run kept (none: null; the list as it is when there is nothing new). duel: { id, ... }.
+export function tellDuel(raw, duel) {
+  const list = Array.isArray(raw) ? raw : [], was = list.find((x) => x?.duel?.id === duel.id), next = was && { ...was, duel };
+  return !was || JSON.stringify(next) === JSON.stringify(was) ? null : list.map((x) => (x === was ? next : x));
+}
 
 // ---------- a stored puzzle's link to the puzzle page ----------
 // The puzzle page under the symmetry the run showed it in (app.js reads #/puzzle/<id>/<s>: public/pagesym.js), s = 0

@@ -1,8 +1,11 @@
-// Duels: two players, one set of 6×6 Rush puzzles, each on their own clock (public/duel.js). Not rated, and kept only in
-// the duel_* tables: no solo table is written here, and no solo route reads these.
+// Duels: two players, one set of 6×6 Rush puzzles, each on their own clock (public/duel.js). Not rated. Kept in the duel_*
+// tables, which no solo route reads; and a finished run is a Rush run like any other (rush.js keepDuel: bests, Top scores)
+// when the solo rules take it and nothing about it is flagged, its round was played, and its seat wasn't final as left.
+// A throwaway second seat could see a round's puzzles first; nothing here stops that. Both seats of one player never count.
 //
 // POST /api/rush/duel          { op: create | join | poll | leave, ... }   (codes, tokens and gids in the body only)
-// POST /api/rush/duel/result   a finished run, as POST /api/rush/result's body, with { code, seat, round }
+// POST /api/rush/duel/result   a finished run, as POST /api/rush/result's body, with { code, seat, round } -> { id: round, and
+//                              best, newBest as there: only to the player whose run it is, once, when it counts }
 // TINUE_CONTEST=1 opens create and join (and new rounds). Off: they are unknown routes; a room in progress goes on and
 // its results are taken.
 //
@@ -19,11 +22,11 @@
 // it (the result meanwhile is provisional: each sees their own marks only) until that page is known to be gone (quit, below):
 // another page has the seat, or says so with { dead: the page } (its lock is free: duel.js), or the page itself says it plays nothing (quit).
 // owner: the seat whose Cancel closes the lobby.
-// Everything in a run is the browser's word: bounded, never judged. duel_results.flags says what looks off; nothing is
-// refused for it, and nothing of it is shown.
+// Everything in a run is the browser's word: bounded, never judged. duel_results.flags says what looks off; the duel's
+// result stands all the same, and nothing of it is shown: the run only doesn't count as a Rush run.
 import crypto from 'node:crypto';
 import { GID_RE } from './common.js';
-import { planRun, cleanRun } from './rush.js';
+import { planRun, cleanRun, MAX_PUZZLES } from './rush.js';
 import { RUSH_MS } from '../public/rush-rules.js';
 import { cleanTiming, clockMax, endOf, gainsOf } from '../public/duel-rules.js';
 
@@ -66,8 +69,8 @@ CREATE TABLE IF NOT EXISTS duel_results (
     put: db.prepare('INSERT OR REPLACE INTO duel_rooms (code, state, open, played, created, touched) VALUES (?,?,?,?,?,?)'),
     putSet: db.prepare('INSERT OR REPLACE INTO duel_sets (code, round, ts, puzzles) VALUES (?,?,?,?)'),
     set: db.prepare('SELECT puzzles FROM duel_sets WHERE code = ? AND round = ?'),
-    sets: db.prepare('SELECT puzzles FROM duel_sets WHERE code = ?'),
-    res: db.prepare('SELECT over, played_at FROM duel_results WHERE code = ? AND round = ? AND seat = ?'),
+    sets: db.prepare('SELECT puzzles FROM duel_sets WHERE code = ? ORDER BY round'),
+    res: db.prepare('SELECT over, played_at, marks, flags, go_at FROM duel_results WHERE code = ? AND round = ? AND seat = ?'),
     putRes: db.prepare(`INSERT OR REPLACE INTO duel_results (code, round, seat, player, score, errors, moves, best_combo, ms, paused_ms, over, marks, puzzle_ms, env, build, flags, go_at, began_at, played_at, ts)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
     user: db.prepare('SELECT id, name FROM users WHERE id = ?'),
@@ -162,8 +165,9 @@ CREATE TABLE IF NOT EXISTS duel_results (
   function start(room, t, ip) {
     if (room.round >= MAX_ROUNDS) { unready(room); return close(room, 'rounds', t); }
     if (!mayStart(ip, t)) { unready(room); room.note = { k: 'busy' }; return save(room); }
+    // (earlier rounds' puzzles are left out as a run's earlier pages are, and no more of them than its request may)
     const used = usedOf(room), draw = (no) => planRun(kit.pool(), 'rush', 0, SET_LEN, no).map((r) => kit.runPuzzle(r.id)).filter(Boolean);
-    let set = draw([...used]);
+    let set = draw([...used].slice(-MAX_PUZZLES));
     if (set.length < 20) set = draw([]); // (more rounds than the pool has puzzles for)
     while (set.length > 1 && JSON.stringify(set).length > SET_CHARS) set.length = Math.floor(set.length * 0.8);
     unready(room);
@@ -248,7 +252,7 @@ CREATE TABLE IF NOT EXISTS duel_results (
     const s = room.seats[i], r = s.run, marks = x.marks ?? r.marks;
     try {
       q.putRes.run(room.code, room.round, i, s.player, ones(marks), marks.length - ones(marks), x.moves ?? null, x.combo ?? r.combo, x.ms ?? null, x.paused ?? null, r.over === 'left' && !x.done ? 'left' : 'done', marks,
-        x.puzzleMs ?? null, x.env ?? null, x.build ?? null, x.flags || null, room.goAt, r.began, x.playedAt ?? null, t); writes++;
+        x.puzzleMs ?? null, x.env ?? null, x.build ?? null, (x.flags ?? (r.rewrite ? 'rewrite' : null)) || null, room.goAt, r.began, x.playedAt ?? null, t); writes++;
     } catch (e) { console.error('duel result', e.message); }
   }
 
@@ -475,6 +479,7 @@ CREATE TABLE IF NOT EXISTS duel_results (
     if (had?.over === 'done' && had.played_at != null) return json(res, 200, { id: round }), true; // (sent before)
     const now_ = round === room.round, s = room.seats[i], r = now_ ? s.run : null;
     if (now_ && (!r || r.began == null && t < room.goAt)) return bad(); // (no run of it was started)
+    const goAt = now_ ? room.goAt : had?.go_at ?? null, was = now_ ? r.over === 'left' && !r.auto : had?.over !== 'done'; // (was: final as left)
     const set = setOf(room, round);
     if (!set) return bad();
     const ids = set.map((p) => p.id), byId = new Map(set.map((p) => [p.id, p]));
@@ -485,17 +490,24 @@ CREATE TABLE IF NOT EXISTS duel_results (
     const marks = list.filter((x) => !x.unfinished).map((x) => (x.solved ? '1' : '0')).join('');
     if (!clean) flags.push('shape');
     if (list.some((x, k) => x.id !== ids[k])) flags.push('gap');
-    const prior = r?.marks ?? '';
+    const prior = r?.marks ?? had?.marks ?? '';
     if (prior && !marks.startsWith(prior)) flags.push(ones(marks) < ones(prior) ? 'below' : 'rewrite');
-    if (r?.rewrite && !flags.includes('rewrite')) flags.push('rewrite');
-    const can = now_ ? Math.max(0, t - room.goAt + 5000) / MIN_MARK_MS : 100; // (as progress: marks by now)
-    if (now_ && (marks.length > can || (clean && t < room.goAt + (clean.ms - clean.paused) - 5000))) flags.push('fast');
+    if ((r?.rewrite || (!now_ && had?.flags?.includes('rewrite'))) && !flags.includes('rewrite')) flags.push('rewrite');
+    const can = goAt != null ? Math.max(0, t - goAt + 5000) / MIN_MARK_MS : 100; // (as progress: marks by now)
+    if (goAt != null && (marks.length > can || (clean && t < goAt + (clean.ms - clean.paused) - 5000))) flags.push('fast');
     const x = { done: true, marks: !clean && prior.length > marks.length ? prior : marks, combo: clean ? clean.bestCombo : r?.combo ?? 0, moves: clean?.moves, ms: clean?.ms, paused: clean?.paused,
       puzzleMs: JSON.stringify(list.map((p) => p.ms)), env: clean ? JSON.stringify(clean.env) : null, build: clean?.build || null, flags: flags.join(','), playedAt: Math.min(t, Math.round(num(clean?.playedAt ?? t))) };
+    // A Rush run too, if the solo rules take it. (Before the duel's own row: a repeat after a failure between the two counts
+    // it still, and only once. The clock ran from go: real time since is at least the run's, and all its puzzles are in it.)
+    const me = user ? 'u' + user.id : null, as = sameAs(s.player, me) ? me : s.player;
+    const counted = clean && !flags.length && !was && goAt != null && t >= goAt + clean.ms - 5000 && clean.rows.reduce((n, p) => n + p.ms, 0) <= clean.ms + clean.rows.length
+      && b.mode === 'rush' && b.size === 6 && (b.abandoned ?? false) === false
+      ? kit.keepDuel(clean, { code: room.code, round, seat: i, player: as, goAt, pausedMs: b.paused == null ? null : clean.paused }) : null;
+    const answer = { id: round, ...(counted && (me ? as === me : as[0] === 'g') ? { best: counted.best, newBest: counted.newBest } : {}) };
     if (!now_) { // an earlier round's, late: its row only
       db.prepare(`UPDATE duel_results SET over = 'done', marks = ?, score = ?, errors = ?, moves = ?, best_combo = ?, ms = ?, paused_ms = ?, puzzle_ms = ?, env = ?, build = ?, flags = ?, played_at = ?, ts = ? WHERE code = ? AND round = ? AND seat = ?`)
         .run(x.marks, ones(x.marks), x.marks.length - ones(x.marks), x.moves ?? null, x.combo, x.ms ?? null, x.paused ?? null, x.puzzleMs, x.env, x.build, x.flags || null, x.playedAt, t, room.code, round, i);
-      return json(res, 200, { id: round }), true;
+      return json(res, 200, answer), true;
     }
     // Shown too, in place of "left", unless the player said they were leaving or the round was over long ago.
     const shown = !r.over || r.over === 'done' || (r.auto && (room.phase === 'run' || t - (room.doneAt ?? t) < REPLACE_MS));
@@ -503,7 +515,7 @@ CREATE TABLE IF NOT EXISTS duel_results (
     else r.stored = true; // (kept as posted: not written over when the round ends)
     row(room, i, shown ? x : { ...x, done: false }, t);
     ended(room, t); save(room);
-    return json(res, 200, { id: round }), true;
+    return json(res, 200, answer), true;
   }
   // A result's timing: nothing in it is past the run's end; of a run called left for silence, past when it can have ended
   // (what it earned out of reach is added to the clock it last had).

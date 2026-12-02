@@ -31,6 +31,11 @@
 // is posted once. Then cheap bounds (plausible): moves, errors and combo agree with the puzzles; a Rush lasts no longer
 // than 3:00 plus the most bonus time its correct moves could earn; the puzzles' times fit in the run's.
 //
+// Duels (server/duel.js): a finished duel run that nothing looks off about is a Rush run here too (keepDuel), in every
+// table and list as a solo one, with rush_runs.duel = '<room code>/<round>/<seat>' (NULL: solo), run NULL and minted_at
+// the round's go. It is posted to the duel's own route with its seat's token, never here; one left is not kept here. Its
+// clock ran from go (at_ms is from there), so the first puzzle's thinking was on it.
+//
 // Reading the per-puzzle data (rush_puzzles: one row per puzzle shown in a finished, posted run). For later rating work:
 //   puzzle_id, pos (0-based place in the run), mode, solved (1/0), skipped (streak's one skip), ms (from the puzzle
 //   being playable to solved/failed), wrong (the first wrong move, canonical PTN, else NULL), clock_ms (rush: clock
@@ -216,7 +221,8 @@ export function weekOf(day) {
 const HOUR = 3600e3, DAY = 24 * HOUR;
 const int = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : null);
 const ID = /^[\w.-]{1,40}$/;
-const MAX_PUZZLES = 400, MAX_PAGES = 12;
+export const MAX_PUZZLES = 400; // (in a run; and the most a page request may exclude)
+const MAX_PAGES = 12;
 // Streak has no clock: a long run, or a puzzle left open over lunch, is kept with its times capped at a day, not refused.
 const STREAK_MS = 1e10;
 // A puzzle's board takes no move for its first LOCK_MS (public/rush.js, 250 ms): a played puzzle took at least that.
@@ -553,7 +559,8 @@ CREATE TABLE IF NOT EXISTS rush_moves ( -- one row per move the player made in a
   // Columns added after the tables first shipped: added once, NULL (or 0) on older rows.
   const add = (table, ...cols) => addColumns(db, table, cols.map((c) => [c.slice(0, c.indexOf(' ')), c.slice(c.indexOf(' ') + 1)]));
   add('rush_runs', 'abandoned INTEGER NOT NULL DEFAULT 0', 'minted_at INTEGER', 'played_at INTEGER', 'late INTEGER', 'units INTEGER',
-    'input TEXT', 'confirm INTEGER', 'calm INTEGER', 'width TEXT', 'paused_ms INTEGER');
+    'input TEXT', 'confirm INTEGER', 'calm INTEGER', 'width TEXT', 'paused_ms INTEGER', 'duel TEXT'); // (duel: see Duels, at the top)
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS rush_runs_duel ON rush_runs(duel)');
   add('rush_puzzles', 'hidden INTEGER', 'nmoves INTEGER', 'unfinished INTEGER', 'sym INTEGER');
   // From check_v on: adjudication (2026-11-19; see the top), NULL in older rows and on moves judged by the line. credit:
   // a solved move off the line's combo credit, NULL where it counted its own weight.
@@ -669,6 +676,55 @@ CREATE INDEX IF NOT EXISTS rush_lead_top ON rush_lead(mode, size, score DESC, ts
     return t;
   }
 
+  // A posted run, checked (cleanRun), into the tables: { id, best, newBest }. u: the account's row, else gid. t0: the run
+  // token's time (a duel's: go). token: the run token (a duel's run has none: duel, its key).
+  const account = (id) => db.prepare('SELECT id, name, rating, gid FROM users WHERE id = ?').get(id);
+  function keep(run, { u, gid, t0, token = null, duel = null, pausedMs }) {
+    const who = u ? { userId: u.id, gid: u.gid ?? null } : { userId: null, gid };
+    const t = now(), day = pacificDay(t), week = weekOf(day);
+    const played = run.playedAt == null ? null : Math.min(t, Math.max(t0, run.playedAt)); // between the token and now
+    const before = bests(who, run.size, day, week)[run.mode];
+    let id;
+    db.exec('BEGIN');
+    try {
+      const bit = (v) => (v == null ? null : v ? 1 : 0), e = run.env;
+      ({ lastInsertRowid: id } = db.prepare(`INSERT INTO rush_runs (user_id, gid, named, mode, size, score, moves, errors, best_combo, ms, build, user_rating, day, week, ts, run,
+        abandoned, input, confirm, calm, width, minted_at, played_at, late, units, paused_ms, duel) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(u?.id ?? null, u ? null : gid, u?.name ? 1 : 0, run.mode, run.size, run.score, run.moves, run.errors,
+        run.bestCombo, run.ms, run.build || null, u?.rating ?? null, day, week, t, token, run.abandoned ? 1 : 0, e.input, bit(e.confirm), bit(e.calm), e.width,
+        t0, played, played == null ? null : t - played > LATE_MS ? 1 : 0, run.units, pausedMs, duel));
+      const ins = db.prepare(`INSERT INTO rush_puzzles (run_id, pos, puzzle_id, mode, solved, skipped, ms, wrong, clock_ms, combo, puzzle_rating, user_id, user_rating, ts,
+        hidden, nmoves, unfinished, sym) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+      const insMove = db.prepare(`INSERT INTO rush_moves (run_id, pos, n, first_ms, ms, held_ms, weight, correct, at_ms, ptn, clock_ms,
+        check_v, check_ms, paused_ms, open, path, final_v, final_ms, credit) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+      const insPo = db.prepare('INSERT INTO rush_playouts (run_id, pos, n, proven, cap, ending, paused_ms, moves) VALUES (?,?,?,?,?,?,?,?)');
+      run.rows.forEach((r, pos) => {
+        ins.run(id, pos, r.id, run.mode, r.solved ? 1 : 0, r.skipped ? 1 : 0, r.ms, r.wrong, r.clock, r.combo,
+          ratingOf.get(r.id)?.rating ?? null, u?.id ?? null, u?.rating ?? null, t, bit(r.hidden), r.mv ? r.mv.length : null, r.unfinished ? 1 : 0, r.sym);
+        r.mv?.forEach((m, n) => {
+          insMove.run(id, pos, n, m.first, m.ms, m.held, m.weight, m.correct ? 1 : 0, m.at, m.ptn, m.clock,
+            m.check ?? null, m.checkMs ?? null, m.check ? m.paused : null, m.check ? (m.open ? 1 : 0) : null, m.path ? m.path.join(' ') : null,
+            m.final ?? null, m.finalMs ?? null, m.credit ?? null);
+          if (m.po) insPo.run(id, pos, n, m.po.proven ? 1 : 0, m.po.cap, m.po.end, m.po.paused, JSON.stringify(m.po.line));
+        });
+      });
+      if (!run.abandoned && run.score > 0 && keepLead.run(u ? 'u' + u.id : 'g' + gid, run.mode, run.size, run.score, t).changes) tops.clear(); // an abandoned run is never a best
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    const best = bests(who, run.size, day, week);
+    const beat = (k) => !run.abandoned && run.score > 0 && run.score > (before[k] ?? 0);
+    const newBest = beat('all') ? 'all' : beat('week') ? 'week' : beat('today') ? 'today' : null;
+    return { id: Number(id), best, newBest };
+  }
+  // A finished duel's run (server/duel.js result, which has checked it), counted as a solo one: its answer, or null when it
+  // isn't (its own row, or one of the same player's in the other seat, is there; a puzzle of it isn't). player: 'u<id>' | 'g<gid>'.
+  const duelQ = db.prepare('SELECT user_id, gid FROM rush_runs WHERE duel = ?');
+  function keepDuel(run, { code, round, seat, player, goAt, pausedMs }) {
+    const keyOf = (i) => `${code}/${round}/${i}`, other = duelQ.get(keyOf(1 - seat)), u = player[0] === 'u' ? account(+player.slice(1)) : null;
+    if (duelQ.get(keyOf(seat)) || (player[0] === 'u' && !u) || !run.rows.length || !run.rows.every((r) => exists.get(r.id))) return null;
+    if (other && resolve(other.user_id != null ? 'u' + other.user_id : 'g' + other.gid).key === resolve(player).key) return null;
+    return keep(run, { u, gid: u ? null : player.slice(1), t0: goAt, duel: keyOf(seat), pausedMs });
+  }
+
   // ctx: { user, body, json, refuse, ip }; refuse(key, max, ms): true when over the limit (answered). Returns false for a route that isn't Rush's.
   async function handle(req, res, url, route, { user, body, json, refuse, ip }) {
     if (!['GET /api/rush/run', 'GET /api/rush/best', 'GET /api/rush/top', 'POST /api/rush/top', 'POST /api/rush/result'].includes(route)) return false;
@@ -727,43 +783,11 @@ CREATE INDEX IF NOT EXISTS rush_lead_top ON rush_lead(mode, size, score DESC, ts
     if (!run) return json(res, 400, { error: 'bad run' }), true;
     if (!user && !gid) return json(res, 400, { error: 'no player' }), true;
     if (db.prepare('SELECT 1 FROM rush_runs WHERE run = ?').get(b.run)) return json(res, 409, { error: 'run already posted' }), true;
-    const u = user && db.prepare('SELECT id, name, rating, gid FROM users WHERE id = ?').get(user.id);
-    const who = u ? { userId: u.id, gid: u.gid ?? null } : { userId: null, gid };
-    const t = now(), day = pacificDay(t), week = weekOf(day);
-    const played = run.playedAt == null ? null : Math.min(t, Math.max(t0, run.playedAt)); // between the token and now
-    const before = bests(who, run.size, day, week)[run.mode];
-    let id;
-    db.exec('BEGIN');
-    try {
-      const bit = (v) => (v == null ? null : v ? 1 : 0), e = run.env;
-      ({ lastInsertRowid: id } = db.prepare(`INSERT INTO rush_runs (user_id, gid, named, mode, size, score, moves, errors, best_combo, ms, build, user_rating, day, week, ts, run,
-        abandoned, input, confirm, calm, width, minted_at, played_at, late, units, paused_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(u?.id ?? null, u ? null : gid, u?.name ? 1 : 0, run.mode, run.size, run.score, run.moves, run.errors,
-        run.bestCombo, run.ms, run.build || null, u?.rating ?? null, day, week, t, b.run, run.abandoned ? 1 : 0, e.input, bit(e.confirm), bit(e.calm), e.width,
-        t0, played, played == null ? null : t - played > LATE_MS ? 1 : 0, run.units, b.paused == null ? null : run.paused));
-      const ins = db.prepare(`INSERT INTO rush_puzzles (run_id, pos, puzzle_id, mode, solved, skipped, ms, wrong, clock_ms, combo, puzzle_rating, user_id, user_rating, ts,
-        hidden, nmoves, unfinished, sym) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-      const insMove = db.prepare(`INSERT INTO rush_moves (run_id, pos, n, first_ms, ms, held_ms, weight, correct, at_ms, ptn, clock_ms,
-        check_v, check_ms, paused_ms, open, path, final_v, final_ms, credit) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-      const insPo = db.prepare('INSERT INTO rush_playouts (run_id, pos, n, proven, cap, ending, paused_ms, moves) VALUES (?,?,?,?,?,?,?,?)');
-      run.rows.forEach((r, pos) => {
-        ins.run(id, pos, r.id, run.mode, r.solved ? 1 : 0, r.skipped ? 1 : 0, r.ms, r.wrong, r.clock, r.combo,
-          ratingOf.get(r.id)?.rating ?? null, u?.id ?? null, u?.rating ?? null, t, bit(r.hidden), r.mv ? r.mv.length : null, r.unfinished ? 1 : 0, r.sym);
-        r.mv?.forEach((m, n) => {
-          insMove.run(id, pos, n, m.first, m.ms, m.held, m.weight, m.correct ? 1 : 0, m.at, m.ptn, m.clock,
-            m.check ?? null, m.checkMs ?? null, m.check ? m.paused : null, m.check ? (m.open ? 1 : 0) : null, m.path ? m.path.join(' ') : null,
-            m.final ?? null, m.finalMs ?? null, m.credit ?? null);
-          if (m.po) insPo.run(id, pos, n, m.po.proven ? 1 : 0, m.po.cap, m.po.end, m.po.paused, JSON.stringify(m.po.line));
-        });
-      });
-      if (!run.abandoned && run.score > 0 && keepLead.run(u ? 'u' + u.id : 'g' + gid, run.mode, run.size, run.score, t).changes) tops.clear(); // an abandoned run is never a best
-      db.exec('COMMIT');
-    } catch (e) { db.exec('ROLLBACK'); throw e; }
-    const best = bests(who, run.size, day, week);
-    const beat = (k) => !run.abandoned && run.score > 0 && run.score > (before[k] ?? 0);
-    const newBest = beat('all') ? 'all' : beat('week') ? 'week' : beat('today') ? 'today' : null;
-    return json(res, 200, { id: Number(id), best, newBest }), true;
+    const u = user && account(user.id);
+    const played = keep(run, { u, gid, t0, token: b.run, pausedMs: b.paused == null ? null : run.paused });
+    return json(res, 200, played), true;
   }
 
   // kit: what duels (server/duel.js) share with a run
-  return { handle, kit: { key, pool, runPuzzle, resolve } };
+  return { handle, kit: { key, pool, runPuzzle, resolve, keepDuel } };
 }

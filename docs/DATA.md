@@ -48,6 +48,18 @@ the way PlayTak embeds it. The site does search in one case: a move outside the 
 live (in the browser, or by an engine on the server) to see whether it still forces the win. The server
 stores usernames, ratings and which puzzles you've tried.
 
+## Rush, Streak and duel runs
+
+A finished Rush or Streak run is a row of `rush_runs` (its puzzles, moves and play-outs in `rush_puzzles`, `rush_moves`
+and `rush_playouts`; columns at the top of `server/rush.js`). Never rated.
+
+A duel keeps its room, puzzles and results in `duel_rooms`, `duel_sets` and `duel_results` (`server/duel.js`). A duel run
+that was finished, with nothing about it flagged, is also a Rush run in the tables above, for bests and Top scores:
+`rush_runs.duel` is then `<room code>/<round>/<seat>` (NULL for a solo run), `run` is NULL and `minted_at` is the round's
+go. One row per seat and round. Left or flagged duel runs are only in `duel_results`. Two differences when mining: the
+clock ran from go (solo: from the first move), and both players of a round had the same puzzles
+(`SELECT * FROM rush_runs WHERE duel IS NULL` for solo alone).
+
 ## Other collections we looked at (and don't publish)
 
 - **Ditaktic daily puzzles** by Nqeron (ditaktic.blogspot.com, ~1,050 hand-picked and annotated,

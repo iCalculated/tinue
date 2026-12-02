@@ -157,6 +157,7 @@ async function solve(b, k, wrong = false) {
   }
   await b.until(`document.querySelectorAll('#rush-strip li').length > ${k}`, 'a mark', 20e3);
 }
+const recent = (b) => b.ev(`import('/rush-rules.js').then((R) => R.historyOf(JSON.parse(localStorage.getItem('tinue.rushHistory') || '[]')).map(R.duelText))`);
 const bar = (b) => b.ev(`document.querySelector('#duel-bar')?.innerText.replace(/\\s+/g, ' ').trim()`);
 const onRun = (b) => b.until(`!document.querySelector('#rush-run').classList.contains('hidden') && document.querySelectorAll('#duel-bar:not(.hidden)').length === 1`, 'the run screen', 40e3);
 const begun = (b) => b.until(`/^\\d:\\d\\d$/.test(document.querySelector('#rush-clock-t').textContent) && !!document.querySelector('#rush-turn.white, #rush-turn.black')`, 'the run', 40e3);
@@ -207,15 +208,24 @@ await step('full', 'a whole duel: link, lobby, countdown in step, live strip, fi
   await sleep(400); await A.shots3('7-result'); await B.shot('7-result-lost-1280');
   const d = new DatabaseSync(DB, { readOnly: true }); const rows = d.prepare('SELECT seat, score, over, marks, flags, played_at FROM duel_results ORDER BY seat').all(); d.close();
   assert.deepEqual(rows.map((r) => [r.seat, r.score, r.over, r.marks, r.flags]), [[0, 2, 'done', '11', null], [1, 1, 'done', '1', null]]); assert.ok(rows.every((r) => r.played_at));
-  // no trace in solo: the server's tables, this browser's history, bests, queue and spares of a duel
-  assert.equal(solo(), s0);
-  assert.deepEqual(await A.ev(`['rushHistory', 'rushQueue', 'rushBest', 'duelQueue'].map((k) => localStorage.getItem('tinue.' + k))`), [null, null, null, null]);
-  // rematch
+  // each finished run counts as a solo one: the server's tables, the result page, this browser's bests and Recent runs; nothing queued, no attempts
+  assert.deepEqual([s0, solo()].map((x) => x.split(',').map(Number)).reduce((a, b) => b.map((v, i) => v - a[i])), [2, 2, 0]); await A.has('New all-time best'); await B.has('New all-time best');
+  assert.deepEqual(await A.ev(`['rushQueue', 'duelQueue'].map((k) => localStorage.getItem('tinue.' + k))`), [null, null]); assert.equal(await A.ev(`JSON.parse(localStorage.getItem('tinue.rushBest'))[6].rush.all`), 2); assert.deepEqual(await recent(A), ['Duel, 2–1 vs Guest']); assert.deepEqual(await recent(B), ['Duel, 1–2 vs Guest']);
   const first = (await A.ev('window.__set')).map((p) => p.id);
+  await A.cdp('Page.reload'); await A.has('You won'); await sleep(3000); assert.deepEqual(await recent(A), ['Duel, 2–1 vs Guest'], 'a reload and polls: once');
+  // rematch
   await A.click('#duel-rematch'); await B.has('Guest wants a rematch'); await A.has('Waiting for Guest'); await B.shot('8-rematch-1280'); await B.click('#duel-rematch'); await onRun(A); await begun(A); await begun(B);
   const second = (await A.ev('window.__set')).map((p) => p.id); assert.ok(!second.some((x) => first.includes(x)), 'fresh puzzles');
   await solve(A, 0, true); await ended(A); await ended(B); await A.has('You lost'); await A.has('Decided on mistakes');
-  await B.click('#duel-back'); await B.until(`location.hash === '#/rush' && !!document.querySelector('#rush-go')`, 'back'); await A.has('Guest left.'); assert.ok(await A.ev(`document.querySelector('#duel-rematch').disabled`));
+  await B.click('#duel-back'); await B.until(`location.hash === '#/rush' && !!document.querySelector('#rush-go')`, 'back');
+  // Recent runs, the bests and Top scores after it; the solo review of the run
+  await B.until(`document.querySelectorAll('.rush-recent-row').length === 2 && document.querySelectorAll('.rush-toplist li').length >= 2`, 'the boards'); assert.match(await B.ev(`document.querySelector('#rush-best').innerText`), /1\s*All time|All time\s*1/i); await B.shots3('14-recent');
+  { const keep = await B.ev(`localStorage.getItem('tinue.rushHistory')`), rows = await B.ev(`JSON.parse(localStorage.getItem('tinue.rushHistory'))`), mk = (k, duel, more = {}) => ({ ...rows[k % rows.length], t: Date.now() - k * 4e7, ...more, ...(duel ? { duel } : { duel: undefined }) });
+    const list = [mk(0, { id: '1', s: [3, 4], name: 'Ann' }), mk(1, null, { score: 12 }), mk(2, { id: '2', s: [12, 21], name: 'Abcdefghij_klmno-pqr' }), mk(3, { id: '3', left: true }), mk(4, { id: '4', left: true, s: [1, 2] }), mk(5, { id: '5' }), mk(6, { id: '6', s: [1, 2], name: '<img src=x onerror=1>' }), mk(7, 7)];
+    await B.ev(`localStorage.setItem('tinue.rushHistory', ${JSON.stringify(JSON.stringify(list))}), 1`); await B.goto('#/rush'); await B.until(`document.querySelectorAll('.rush-recent-row').length === 8`, 'rows'); assert.ok(!await B.ev(`!!document.querySelector('#rush-recent img')`)); await sleep(300); await B.shots3('15-recent-rows'); await B.size(390, 844); await B.ev(`document.querySelector('#rush-recent').scrollIntoView(), 1`); await sleep(300); await B.shot('15-recent-rows-390-down'); await B.size(320, 568); await B.ev(`document.querySelector('#rush-recent').scrollIntoView(), 1`); await sleep(300); await B.shot('15-recent-rows-320-down'); await B.size(1280, 800);
+    // production (the switch off) on the same storage, and its own run added: nothing lost
+    B.duel = false; await B.goto('#/rush'); await B.until(`document.querySelectorAll('.rush-recent-row').length === 8`, 'rows, the switch off'); B.duel = true; await B.goto('#/rush'); await B.click('.rush-recent-row'); await B.has('Duel, 3–4 vs Ann'); await B.until(`document.querySelectorAll('#rush-cards .rush-card').length >= 1`, 'the review'); await sleep(300); await B.shots3('16-review'); await B.ev(`localStorage.setItem('tinue.rushHistory', ${JSON.stringify(keep)}), 1`); await B.goto('#/rush'); }
+ await A.has('Guest left.'); assert.ok(await A.ev(`document.querySelector('#duel-rematch').disabled`));
   // solo works after it, without the strip, its clock waiting for the first move
   await B.click('#rush-go'); await B.until(`!document.querySelector('#rush-run').classList.contains('hidden')`, 'solo'); await sleep(1500);
   assert.ok(await B.ev(`document.querySelector('#duel-bar').classList.contains('hidden') && !document.querySelector('#rush-run').classList.contains('duel')`)); assert.match(await B.ev(`document.querySelector('#rush-note').textContent`), /clock starts with your first move/); await B.ev(`location.hash = '#/'`);
@@ -251,8 +261,8 @@ await step('leave', 'a leave in the countdown, a close mid-run, a reload mid-run
   await ended(A, 90e3); await A.has('You lost'); await A.has('Left');
   // reload: the run ends with the score so far; the page comes back to the duel
   await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(A, 0); const code = await codeOf(A);
-  await A.cdp('Page.reload'); await sleep(600); await A.until(`document.readyState === 'complete' && !!document.querySelector('#duel-live')`, 'watching', 15e3); await A.has('You left'); assert.match(await A.text(), /still playing/); assert.equal(await codeOf(A), code); await B2.until(`document.querySelector('#duel-bar').innerText.includes('Left')`, 'left', 8000);
-  await ended(B2, 90e3); await B2.has('You lost'); await A.has('You won'); await A.until(`!document.querySelector('#duel-rematch').disabled`, 'Rematch'); await A.click('#duel-rematch'); await B2.has('wants a rematch');
+  await A.cdp('Page.reload'); await sleep(600); await A.until(`document.readyState === 'complete' && !!document.querySelector('#duel-live')`, 'watching', 15e3); await A.has('You left'); assert.match(await A.text(), /still playing/); assert.equal(await codeOf(A), code); assert.equal((await recent(A))[0], 'Duel, left'); await B2.until(`document.querySelector('#duel-bar').innerText.includes('Left')`, 'left', 8000);
+  await ended(B2, 90e3); await B2.has('You lost'); await A.has('You won'); assert.equal((await recent(A))[0], 'Duel, left, 1–0 vs Guest'); await A.until(`!document.querySelector('#duel-rematch').disabled`, 'Rematch'); await A.click('#duel-rematch'); await B2.has('wants a rematch');
   RUN_MS = 22e3;
 });
 
@@ -300,10 +310,10 @@ if (PHASES.includes('close')) {
 }
 
 await step('nav', 'off the page and back: the run goes on at the Rush tab, Duel again is the same room, Start then Duel is the duel, a hidden tab keeps nothing of solo', async () => {
-  RUN_MS = 40e3; await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(A, 0); const code = await codeOf(A);
+  RUN_MS = 40e3; const before = (await recent(A)).length; await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(A, 0); const code = await codeOf(A);
   await A.click('a[href="#/rush"]'); await sleep(800); assert.equal(await codeOf(A), code); assert.ok(await A.ev(`!document.querySelector('#rush-run').classList.contains('hidden') && !document.querySelector('#duel-bar').classList.contains('hidden')`)); await solve(A, 1);
   await A.ev(`Object.defineProperty(document, 'hidden', { value: true, configurable: true }), Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }), document.dispatchEvent(new Event('visibilitychange')), 1`); await sleep(1500);
-  assert.deepEqual(await A.ev(`['rushQueue', 'rushHistory'].map((k) => localStorage.getItem('tinue.' + k))`), [null, null]); await A.ev(`delete document.hidden, delete document.visibilityState, document.dispatchEvent(new Event('visibilitychange')), 1`);
+  assert.deepEqual([await A.ev(`localStorage.getItem('tinue.rushQueue')`), (await recent(A)).length], [null, before]); await A.ev(`delete document.hidden, delete document.visibilityState, document.dispatchEvent(new Event('visibilitychange')), 1`);
   await B2.until(`/2\\s*✓/.test(document.querySelector('#duel-bar').innerText)`, 'still live', 5000); await ended(A, 90e3); await ended(B2, 90e3); await A.has('You won');
   // the creator goes off from the waiting page; the friend joins; Duel again
   RUN_MS = 22e3; await A.goto('#/rush'); await A.click('#rush-duel-go'); await A.has('Copy link'); const c2 = await codeOf(A); await A.ev(`location.hash = '#/'`); await B2.goto('#/rush/' + c2); await B2.has('Board ready'); await B2.has('Away', 30e3);

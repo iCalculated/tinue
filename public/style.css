@@ -459,7 +459,8 @@ table.t.hist tr.day th { background: var(--bg3); color: var(--fg); padding: 5px 
   padding: 6px 0; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; text-align: left; font-weight: 400; white-space: normal; }
 .rush-recent-row:hover { background: var(--bg3); }
 .rush-recent-row b { color: var(--fg-hi); font-variant-numeric: tabular-nums; text-align: right; }
-.rush-recent-row > :last-child { text-align: right; }
+.rush-recent-row > :nth-child(4) { text-align: right; }
+.rush-recent-row > small { grid-column: 1 / -1; margin-top: -8px; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; } /* a duel's */
 .rush-clear { margin-top: 8px; font-size: var(--fs-xs); color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 #rush-clear-yes { color: var(--bad); }
 #rush-clear-no { color: var(--fg-hi); }

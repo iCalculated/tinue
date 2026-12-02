@@ -1,5 +1,6 @@
 // Live Rush duels: the pure rules (public/duel-rules.js), the rooms with a fake clock (server/duel.js createDuel), then the
-// routes on a throwaway server and database: names, tokens, limits, restarts, the switch. Solo Rush is never touched.
+// routes on a throwaway server and database: names, tokens, limits, restarts, the switch. A finished run counts as a solo one
+// (rush_runs, bests, Top scores), and nothing else of solo is touched.
 //   node scripts/test-duel.mjs
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -236,8 +237,8 @@ await test('the load phase: an explicit leave waits again; a page that never ack
   await a.leave(); await c.poll(); assert.equal(c.s.phase, 'wait'); assert.equal(c.s.me, 1); const d = w.player('d'); await d.join(c.code); assert.equal(d.s.me, 0); assert.equal(d.s.phase, 'lobby');
 });
 
-await test('the play: live score, mistakes, clock; marks hidden until both are over; the result; idempotent; nothing of solo touched', async () => {
-  const w = room(), solo = () => JSON.stringify(['rush_runs', 'rush_puzzles', 'rush_moves', 'rush_lead', 'users', 'attempts'].map((t) => w.db.prepare('SELECT * FROM ' + t).all())), before = solo();
+await test('the play: live score, mistakes, clock; marks hidden until both are over; the result; idempotent; nothing of solo touched but by a run that counts', async () => {
+  const w = room(), solo = (l = ['rush_runs', 'rush_puzzles', 'rush_moves', 'rush_lead', 'users', 'attempts']) => JSON.stringify(l.map((t) => w.db.prepare('SELECT * FROM ' + t).all())), before = solo();
   const [a, b] = await lobby(w), [set] = await go(a, b);
   await a.prog(''); await b.prog(''); T += 20e3;
   await a.prog('1101', { left: 150e3, combo: 6 }); T += 1000; await b.prog('1');
@@ -245,13 +246,14 @@ await test('the play: live score, mistakes, clock; marks hidden until both are o
   await a.prog('1101', { left: 140e3, paused: true }); T += 5000; await b.prog('1'); assert.deepEqual([b.you().run.left, b.you().run.paused], [140e3, true], 'an engine pause holds the clock shown');
   for (let i = 0; i < 17; i++) { T += 10e3; await a.prog('1101'); await b.prog('1'); }
   await a.prog('11011', { end: true, left: 0 }); assert.equal(a.s.phase, 'run'); await b.prog('1'); assert.equal(b.you().run.over, 'done'); assert.ok(!b.s.ids);
-  const r = await a.result(body(set, '11011')); assert.deepEqual([r.code, r.body], [200, { id: 1 }]);
+  assert.equal(solo(), before, 'progress and the end it reports are nothing to solo');
+  const r = await a.result(body(set, '11011')); assert.deepEqual([r.code, r.body], [200, { id: 1, best: { rush: { today: 4, week: 4, all: 4 }, streak: { today: null, week: null, all: null } }, newBest: 'all' }]); const after = solo();
   assert.deepEqual((await a.result(body(set, '1111111'))).body, { id: 1 }, 'posted again: the first stands');
   await b.prog('10', { end: true }); assert.equal(b.s.phase, 'done'); assert.deepEqual(b.s.ids, set.slice(0, 5).map((p) => p.id));
   assert.deepEqual([b.you().run.marks, b.you().run.score, b.me().run.marks], ['11011', 4, '10']);
   const rows = w.db.prepare('SELECT * FROM duel_results ORDER BY seat').all();
   assert.deepEqual(rows.map((x) => [x.seat, x.player, x.score, x.errors, x.over, x.marks, x.flags]), [[0, 'g' + gid('a'), 4, 1, 'done', '11011', null], [1, 'g' + gid('b'), 1, 1, 'done', '10', null]]);
-  assert.equal(solo(), before);
+  assert.equal(solo(), after, 'a repeat, and the other\'s end without a result: nothing'); const un = ['users', 'attempts', 'puzzles']; assert.deepEqual(w.db.prepare('SELECT duel, score, gid, user_id, run, abandoned, day IS NOT NULL d FROM rush_runs').all().map((x) => ({ ...x })), [{ duel: a.code + '/1/0', score: 4, gid: gid('a'), user_id: null, run: null, abandoned: 0, d: 1 }]); assert.equal(solo(un.slice(0, 2)), '[[],[]]');
   const st = w.db.prepare('SELECT LENGTH(state) n FROM duel_rooms').get().n; assert.ok(st < 8000, 'the row is small: ' + st);
 });
 
@@ -494,6 +496,113 @@ await test('results: odd ones are flagged, never refused; garbage leaves the pro
   { const w = room(), [a, b] = await lobby(w); await a.poll({ ready: true }); await b.poll({ ready: true }); assert.equal((await a.result(body(b.s.set, '1'))).code, 400, 'before any run'); }
 });
 
+
+// ---------- a finished run counts as a solo one ----------
+// a round both play, seat a's run finished and its clock out: what the room then knows; say: a's marks by progress
+async function played(opt = {}, { optB = {}, marks = '1101', say = marks.slice(0, 2), over = true } = {}) {
+  const w = room(), runs = () => w.db.prepare('SELECT * FROM rush_runs ORDER BY id').all(), [a, b] = await lobby(w, opt, optB), [set] = await go(a, b);
+  await a.prog(''); await b.prog(''); T += 20e3; for (let i = 0; i < 17; i++) { await a.prog(say); await b.prog('1'); T += 10e3; } await b.prog('1');
+  if (over) await a.prog(marks, { end: true, left: 0 }); await b.poll();
+  return { w, a, b, set, runs };
+}
+// the solo answer to the same run, as the same player: posted to the solo route on a copy of the database
+async function soloOf(w, marks, set, { user = null, g = 'a', body: more = {} } = {}) {
+  const f = path.join(dir, 'f' + Math.random().toString(36).slice(2) + '.db'); w.db.exec(`VACUUM INTO '${f}'`);
+  const db = new DatabaseSync(f), rush = createRush(db, { now: () => T }), { signer } = await import('../server/rush.js'), sign = signer(rush.kit.key), tok = sign.run('rush', 6, T - 190e3), ids = set.map((p) => p.id).slice(0, 80);
+  let out = null; await rush.handle({}, {}, new URL('http://x/'), 'POST /api/rush/result', { user, body: async () => ({ ...body(set, marks), run: tok, pages: [{ start: 0, ids, sig: sign.page(tok, 0, ids) }], ...(user ? {} : { guest: { gid: gid(g) } }), ...more }), json: (r, code, x) => { out = { code, body: x }; }, refuse: () => false, ip: '1' });
+  const rows = ['rush_runs', 'rush_puzzles', 'rush_moves', 'rush_playouts', 'rush_lead'].map((t) => db.prepare('SELECT * FROM ' + t).all()); db.close(); return { out, rows };
+}
+const top = async (w) => { let out; await createRush(w.db, { now: () => T }).handle({}, {}, new URL('http://x/?mode=rush&size=6'), 'GET /api/rush/top', { json: (r, c, x) => { out = x; }, refuse: () => false, ip: '1' }); return out.top.map((x) => [x.named ? x.name : 'Guest', x.score]); };
+await test('a finished duel run is a Rush run: the same rows and the same answer as the solo one, for a guest, an account and a nameless account; each player\'s own; on the top list', async () => {
+  const mv = (set) => ({ ...body(set, '1101'), puzzles: body(set, '1101').puzzles.map((p, i) => ({ ...p, sym: 2, hidden: false, clock: 170000 - i * 1000, combo: i % 2, mv: [{ first: 100, ms: 900, weight: 1, correct: p.solved, at: 1000 + i * 3000, ptn: 'a1', clock: 170000 - i * 1000 }], ...(p.solved ? {} : { wrong: 'a1' }) })), env: { input: 'touch', confirm: true, calm: false, width: 'phone' } });
+  for (const user of [null, { id: 1, name: 'Ann' }, { id: 2, name: null }]) {
+    const { w, a, b, set, runs } = await played(user ? { user } : {}); for (const [i, nm] of [[1, 'Ann'], [2, null]]) w.db.prepare('INSERT INTO users (id, name, token_hash, created_at) VALUES (?,?,?,1)').run(i, nm, 'h' + i);
+    const want = await soloOf(w, '1101', set, { user, body: mv(set) }); assert.equal(want.out.code, 200, JSON.stringify(want.out.body));
+    const r = await a.result(mv(set)); assert.deepEqual(r.body, { id: 1, best: want.out.body.best, newBest: 'all' }); none(r.body, gid('a'), 'player');
+    const rows = ['rush_runs', 'rush_puzzles', 'rush_moves', 'rush_playouts', 'rush_lead'].map((t) => w.db.prepare('SELECT * FROM ' + t).all());
+    const { duel, run, minted_at, ...same } = rows[0][0], { duel: d0, run: r0, minted_at: m0, ...solo } = want.rows[0][0]; assert.deepEqual(same, solo); assert.equal(duel, `${a.code}/1/0`); assert.equal(d0, null); assert.equal(minted_at, a.s.goAt ?? minted_at); assert.deepEqual(rows.slice(1), want.rows.slice(1)); assert.deepEqual([rows[1].length, rows[2].length], [4, 4]);
+    assert.deepEqual(await top(w), [[user?.name ?? 'Guest', 3]]);
+    const x = await b.result(body(set, '1')); assert.equal(x.body.newBest, 'all'); assert.deepEqual(runs().map((q) => [q.duel.slice(-3), q.score]), [['1/0', 3], ['1/1', 1]]); assert.deepEqual(await top(w), [[user?.name ?? 'Guest', 3], ['Guest', 1]]);
+    for (const p of [a, b]) for (let i = 0; i < 3; i++) assert.deepEqual((await p.result(body(set, '1111111'))).body, { id: 1 }); assert.equal(runs().length, 2); w.db.prepare("UPDATE duel_results SET played_at = NULL").run(); assert.deepEqual((await a.result(body(set, '1101'))).body, { id: 1 }); assert.equal(runs().length, 2, 'one row per seat and round, whatever the duel\'s own row says');
+    assert.equal(w.db.prepare('SELECT COUNT(*) n FROM attempts').get().n, 0); assert.ok(w.db.prepare('SELECT * FROM users').all().every((u) => u.games === 0));
+  }
+});
+await test('what doesn\'t count: left, finalised as left, never begun, every flag, what solo refuses, a run longer than the time since go, a first puzzle off the clock; the duel\'s own result stands', async () => {
+  const no = async (what, x, r) => { assert.equal(r.code, 200, what); assert.deepEqual(r.body, { id: 1 }, what); assert.equal(x.runs().length, 0, what); };
+  const B = (x, m = '1101', more = {}) => body(x.set, m, more);
+  { const x = await played(); await x.a.result(B(x)); assert.equal(x.runs().length, 1, 'the control'); }
+  { const x = await played({}, { over: false }); await x.a.leave(); await no('left', x, await x.a.result(B(x))); }
+  { const x = await played({}, { over: false }); await x.a.poll({ p: { round: 1, began: true, marks: '11', gone: true } }); await no('its board died', x, await x.a.result(B(x))); }
+  { const x = await played({}, { over: false }); await x.a.poll({ quit: 1 }); await no('said it plays nothing', x, await x.a.result(B(x))); }
+  { const x = await played({}, { over: false }); const p = x.w.player('a'); Object.assign(p, { page: 'freshpage', code: x.a.code }); await p.join(); await p.poll({ dead: x.a.page }); await no('its page was replaced', x, await x.a.result(B(x))); }
+  { const w = room(), [a, b] = await lobby(w), [set] = await go(a, b), x = { w, a, b, set, runs: () => w.db.prepare('SELECT * FROM rush_runs').all() }; for (let i = 0; i < 62; i++) { T += 1000; await a.poll(); await b.prog('1'); } assert.ok(a.me().run.never); T += 130e3; await b.poll(); await no('here, and never begun', x, await a.result(B(x))); }
+  { const x = await played(); await no('abandoned', x, await x.a.result(B(x, '1101', { abandoned: true }))); }
+  for (const [what, m] of [['below', (x) => B(x, '1')], ['gap', (x) => { const q = B(x); q.puzzles[3].id = x.set[9].id; return q; }], ['rewrite', (x) => B(x, '0111')], ['another mode', (x) => B(x, '1101', { mode: 'streak' })], ['another size', (x) => B(x, '1101', { size: 5 })],
+    ['shape: the score', (x) => B(x, '1101', { score: 4 })], ['shape: too long', (x) => B(x, '1101', { ms: 190000 })], ['shape: quicker than a puzzle can be', (x) => { const q = B(x); q.puzzles[1].ms = 100; return q; }], ['shape: paused for nothing', (x) => B(x, '1101', { ms: 185000, paused: 9000 })], ['shape: env', (x) => B(x, '1101', { env: { input: 'x' } })], ['shape: no moves', (x) => { const q = B(x); q.puzzles[0].mv = []; return q; }],
+    ['the first puzzle off the clock', (x) => { const q = B(x); q.puzzles[0].ms = 175000; return q; }], ['nothing played', (x) => ({ ...B(x, ''), })]]) { const x = await played({}, what === 'nothing played' ? { marks: '' } : what === 'rewrite' || what === 'below' ? {} : {}); const r = await x.a.result(m(x)); await no(what, x, r); }
+  { const x = await played({}, { over: false }); await x.a.prog('01'); await no('progress rewritten', x, await x.a.result(B(x))); }
+  { const w = room(), [a, b] = await lobby(w), [set] = await go(a, b), x = { w, a, b, set, runs: () => w.db.prepare('SELECT * FROM rush_runs').all() }; await a.prog(''); await b.prog(''); T += 60e3; await a.prog('11', { end: true }); await no('fast', x, await a.result(B(x, '11'))); }
+  { const w = room(), [a, b] = await lobby(w), [set] = await go(a, b), x = { w, a, b, set, runs: () => w.db.prepare('SELECT * FROM rush_runs').all() }; await a.prog(''); T += 20e3; await a.prog('1'); T += 161e3; const q = B(x, '10', { ms: 230000, paused: 50000 }); q.puzzles[1] = { ...q.puzzles[1], wrong: 'a1', mv: [{ first: 1, ms: 5, weight: 1, correct: false, ptn: 'a1', check: 'no', checkMs: 2000, paused: 9000, path: [] }] }; q.ms = 189000; q.paused = 9000; await no('engine time there was none of yet', x, await a.result(q)); assert.equal(w.db.prepare('SELECT flags FROM duel_results').get().flags, null, 'the duel takes it'); }
+  { const x = await played(); x.w.db.prepare('DELETE FROM puzzles WHERE id = ?').run(x.set[1].id); await no('a puzzle of it is gone, as solo', x, await x.a.result(B(x))); assert.equal(x.w.db.prepare('SELECT score FROM duel_results WHERE seat = 0').get()?.score, 3); }
+  { const x = await played(), sql = x.w.db.prepare('SELECT k FROM rush_key').get().k, { signer } = await import('../server/rush.js'), run = signer(sql).run('rush', 6, T - 190e3); assert.deepEqual((await x.a.result(B(x), { seat: run })).body, { error: 'bad run' }, 'a solo token here'); const s = await soloOf(x.w, '1101', x.set, { body: { run: x.a.seat } }); assert.equal(s.out.code, 400, 'a seat\'s token there'); assert.equal(x.runs().length, 0); }
+});
+await test('engine pauses and bonuses count as solo\'s do: the same body is taken by both, or by neither', async () => {
+  for (const [ms, paused, mine, want] of [[184000, 3000, 3000, true], [184000, 3000, 1500, false], [181900, 0, 0, true], [183000, 0, 0, false]]) {
+    const x = await played({}, { marks: '10', say: '1' }); T += 20e3; const q = body(x.set, '10', { ms, paused, errors: 1, moves: 2 }); q.puzzles[1] = { ...q.puzzles[1], ms: 20000, wrong: 'a1', mv: [{ first: 1, ms: 5000, weight: 1, correct: false, ptn: 'a1', check: 'no', checkMs: Math.min(1500, mine), paused: mine, path: [] }] };
+    const s = await soloOf(x.w, '10', x.set, { body: q }); assert.equal(s.out.code === 200, want, [ms, paused, mine, JSON.stringify(s.out.body)].join()); await x.a.result(q); assert.equal(x.runs().length === 1, want, 'the duel as solo: ' + [ms, paused, mine]);
+  }
+});
+await test('late: out of reach while the round ended (taken once it is heard of, also after ten minutes, a restart, a closed room), after a rematch, not once its player has seen the other\'s puzzles', async () => {
+  for (const at of ['soon', 'long after', 'restart', 'next round']) {
+    let x = await played({}, { over: at === 'next round' }); const { set } = x; let { a, b, w } = x;
+    if (at !== 'next round') { T += 25e3; await b.prog('1', { end: true }); assert.equal(b.s.phase, 'done'); }
+    if (at === 'long after') T += 15 * 60e3;
+    if (at === 'restart') { w.duel.flush(); w.close(); w = room({ file: w.file }); const o = a; a = w.player('a'); Object.assign(a, { code: o.code, seat: o.seat, s: o.s }); T += 5000; }
+    if (at === 'next round') { await b.prog('1', { end: true }); await go(a, b); await a.prog(''); }
+    const r = await a.result(body(set, '1101', { playedAt: T - 5000 }), { round: 1 }); assert.deepEqual([r.body.id, r.body.newBest], [1, 'all'], at); const runs = () => w.db.prepare('SELECT * FROM rush_runs').all(); assert.deepEqual(runs().map((q) => [q.score, q.duel]), [[3, a.code + '/1/0']]);
+    for (let i = 0; i < 2; i++) assert.deepEqual((await a.result(body(set, '1101'), { round: 1 })).body, { id: 1 }, at); assert.equal(runs().length, 1, at);
+  }
+  { const x = await played({}, { over: false }); T += 25e3; await x.b.prog('1', { end: true }); T += 9 * 60e3; await x.a.poll(); assert.ok(x.a.s.ids, 'it has the whole result'); assert.deepEqual((await x.a.result(body(x.set, '1101'))).body, { id: 1 }); assert.equal(x.runs().length, 0); }
+  { const x = await played(); await x.a.leave(); await x.b.prog('1', { end: true }); await x.a.join(); await x.a.poll(); await go(x.a, x.b); assert.equal((await x.a.result(body(x.set, '1101'), { round: 1 })).body.newBest, 'all', 'finished, and then off the page'); }
+  { const x = await played({}, { over: false }); await x.a.leave(); await x.b.prog('1', { end: true }); await x.a.join(); await go(x.a, x.b); assert.deepEqual((await x.a.result(body(x.set, '1101'), { round: 1 })).body, { id: 1 }, 'left, and the next round on'); assert.equal(x.runs().length, 0); }
+  { const x = await played(); await x.b.prog('1', { end: true }); await x.a.prog('01'); const y = await played({}, { over: false }); await y.a.prog('01'); await y.a.prog('1101', { end: true }); await y.b.prog('1', { end: true }); await go(y.a, y.b); await y.a.result(body(y.set, '1101'), { round: 1 }); assert.equal(y.runs().length, 0, 'the flag outlives the round'); }
+});
+await test('a load that failed, or a leave before go: no run of that round counts, later either', async () => {
+  const w = room(), [a, b] = await lobby(w); await a.poll({ ready: true }); await b.poll({ ready: true }); const set = b.s.set; T += 20e3; await a.poll(); assert.equal(a.s.phase, 'lobby'); T += 10e3; await b.poll();
+  assert.equal((await a.result(body(set, '11'), { round: 1 })).code, 400); await b.poll(); await a.poll(); await go(a, b); assert.equal(a.s.round, 2); assert.equal((await a.result(body(set, '11'), { round: 1 })).code, 400); assert.equal(w.db.prepare('SELECT COUNT(*) n FROM rush_runs').get().n, 0);
+});
+await test('who: one player in both seats counts once; a guest who signed in; a browser joined to an account; another account\'s token; what is told, and to whom', async () => {
+  const users = (w, ...l) => { for (const [id, name, g] of l) w.db.prepare('INSERT INTO users (id, name, token_hash, created_at, gid) VALUES (?,?,?,1,?)').run(id, name, 'h' + id, g ?? null); };
+  { const w = room(); users(w, [1, 'Ann', gid('b')]); const [a, b] = await lobby(w, { user: { id: 1, name: 'Ann' } }); assert.equal(b.s.me, 1, 'signed out, its browser takes the other seat'); const [set] = await go(a, b); await a.prog(''); await b.prog(''); T += 20e3; await a.prog('1'); await b.prog('1'); T += 170e3;
+    for (const p of [b, a, b]) await p.result(body(set, '11')); assert.equal(w.db.prepare('SELECT COUNT(*) n FROM rush_runs').get().n, 1); assert.deepEqual(w.db.prepare('SELECT over, score FROM duel_results').all().map((x) => [x.over, x.score]), [['done', 2], ['done', 2]]); }
+  { const w = room(); users(w, [1, 'Ann', gid('a')]); w.db.exec('UPDATE users SET gid = NULL'); const { a, b, set, runs } = await played(); a.opt.user = { id: 1, name: 'Ann' }; void w;
+    const r = await a.result(body(set, '1101')); assert.deepEqual(r.body, { id: 1 }, 'not this account\'s: nothing is told'); assert.deepEqual([runs()[0].gid, runs()[0].user_id], [gid('a'), null], 'a guest\'s, as a solo one would be'); void b; }
+  { const x = await played(); users(x.w, [1, 'Ann', gid('a')]); x.a.opt.user = { id: 1, name: 'Ann' }; const r = await x.a.result(body(x.set, '1101')); assert.equal(r.body.newBest, 'all'); assert.equal(x.runs()[0].user_id, 1, 'registered since: the account\'s'); assert.equal(x.runs()[0].named, 1); }
+  { const x = await played(); users(x.w, [1, 'Ann', gid('a')]); const r = await x.a.result(body(x.set, '1101')); assert.equal(r.body.newBest, 'all'); assert.equal(x.runs()[0].gid, gid('a'), 'the browser\'s own, as solo keeps it'); assert.deepEqual(await top(x.w), [['Ann', 3]]); }
+  { const x = await played(); users(x.w, [1, 'Ann']); x.a.opt.user = { id: 1, name: 'Ann' }; await x.a.poll(); const r = await x.a.result(body(x.set, '1101')); assert.equal(r.body.newBest, 'all'); assert.equal(x.runs()[0].user_id, 1, 'the seat was the account\'s by then'); }
+  { const w = room(); users(w, [1, 'Ann'], [2, 'Bob']); const [a, b] = await lobby(w, { user: { id: 1, name: 'Ann' } }), [set] = await go(a, b); await a.prog(''); T += 190e3; a.opt.user = { id: 2, name: 'Bob' }; const r = await a.result(body(set, '11')); assert.deepEqual(r.body, { id: 1 }); assert.equal(w.db.prepare('SELECT user_id FROM rush_runs').get().user_id, 1); a.opt.user = null; none((await a.result(body(set, '11'))).body, 'best'); }
+  { const w = room(), [a, b] = await lobby(w), [s1] = await go(a, b); for (const p of [a, b]) await p.prog(''); T += 190e3; assert.equal((await a.result(body(s1, '11'))).body.newBest, 'all'); await a.prog('11', { end: true }); await b.prog('', { end: true }); await a.poll(); await b.poll(); const [s2] = await go(a, b); await a.prog(''); T += 190e3; const r = await a.result(body(s2, '1')); assert.deepEqual([r.body.newBest, r.body.best.rush.all], [null, 2], 'no better'); assert.equal(w.db.prepare('SELECT COUNT(*) n FROM rush_runs').get().n, 2); }
+});
+await test('a duel\'s puzzles are drawn as a solo run\'s: the same pool and ramp, the last 400 ids at most left out', async () => {
+  const src = fs.readFileSync(path.join(ROOT, 'server/duel.js'), 'utf8'); assert.match(src, /planRun\(kit\.pool\(\), 'rush', 0, SET_LEN, no\)/); assert.match(src, /draw\(\[\.\.\.used\]\.slice\(-MAX_PUZZLES\)\)/);
+  const w = room(); w.db.exec("UPDATE puzzles SET themes = 'gaelet' WHERE id IN ('p3','p4'); UPDATE puzzles SET flaw = 2 WHERE id = 'p5'; UPDATE puzzles SET status = 'paused' WHERE id = 'p6'"); const [a, b] = await lobby(w), seen = new Set();
+  for (let k = 0; k < 12; k++) { const [set] = await go(a, b); assert.ok(set.length >= 20); for (const p of set) seen.add(p.id); for (const p of [a, b]) { await p.prog('', { end: true }); } T += 1000; } for (const id of ['p3', 'p4', 'p5', 'p6']) assert.ok(!seen.has(id), id);
+});
+await test('Recent runs: a duel\'s run once, with its scores when known; never an error from what is stored, nor a lost record', () => {
+  const rec = (t, duel, score = 3) => ({ v: 1, t, mode: 'rush', score, sum: { score, moves: 4, errors: 1, bestCombo: 2, accuracy: 0.75, ms: 1, perMove: 1, highest: 900 }, puzzles: [], ...(duel ? { duel } : {}) });
+  let l = R.addDuel([rec(5)], rec(9, { id: 'x/1/0', left: true })); l = R.addDuel(l, rec(12, { id: 'x/1/0' })); assert.deepEqual(l.map((x) => [x.t, R.duelText(x)]), [[9, 'Duel, left'], [5, '']], 'kept once, where it was');
+  l = R.tellDuel(l, { id: 'x/1/0', s: [3, 4], name: 'Ann' }); assert.equal(R.duelText(l[0]), 'Duel, 3–4 vs Ann'); assert.equal(R.tellDuel(l, { id: 'x/1/0', s: [3, 4], name: 'Ann' }), null, 'nothing new'); assert.equal(R.tellDuel(l, { id: 'x/2/0', s: [3, 4] }), null, 'not kept (cleared): not brought back'); assert.equal(R.tellDuel('junk', { id: 'x' }), null);
+  l = R.addDuel(l, rec(20, { id: 'x/1/0' })); assert.equal(R.duelText(l[0]), 'Duel, 3–4 vs Ann', 'what was told stays'); l = R.addDuel(l, rec(21, { id: 'x/2/0' })); assert.equal(l.length, 3); assert.equal(R.recentLabel(l[1], 'now'), 'Rush, 3 solved, 75% accuracy, now, Duel, 3–4 vs Ann');
+  for (const [d, t] of [[{ s: [1, 2] }, 'Duel, 1–2 vs Guest'], [{ s: ['a', 2], name: 'x' }, 'Duel'], [{ s: [1, 2], name: 'y'.repeat(99) }, 'Duel, 1–2 vs Guest'], [{}, 'Duel'], [7, ''], [null, ''], ['x', ''], [{ s: [1, 2], name: 7, left: 'x' }, 'Duel, 1–2 vs Guest']]) { assert.equal(R.duelText(rec(1, d)), t); assert.equal(R.historyOf([{ ...rec(1), duel: d }]).length, 1, 'shown whatever it says'); assert.equal(R.addDuel([{ ...rec(1), duel: d }], rec(2, { id: 'q' })).length, 2); }
+  assert.equal(R.addDuel(Array.from({ length: 30 }, (_, i) => rec(i + 1)), rec(99, { id: 'q' })).length, R.HIST_MAX);
+});
+await test('the client before this (git show f2afbb4c8): it reads a list with duels in it, and its own writes keep them', async () => {
+  const old = path.join(dir, 'oldclient'); fs.mkdirSync(old); const r = spawnSync('sh', ['-c', `git archive f2afbb4c8 public shared package.json | tar -x -C "${old}"`], { cwd: ROOT, encoding: 'utf8' });
+  if (r.status !== 0 || !fs.existsSync(path.join(old, 'public/rush-rules.js'))) { console.log('   (skipped: no history here)'); return; }
+  const O = await import(path.join(old, 'public/rush-rules.js')), p = (id) => ({ id, rating: 900, solved: true, ms: 5, answer: 'a1', size: 6, tps: 'x6/x6/x6/x6/x6/x6 1 1', komi: 0 }), rec = (t, duel) => ({ v: 1, t, mode: 'rush', score: 1, sum: { score: 1, moves: 1, errors: 0, bestCombo: 1, accuracy: 1, ms: 1, perMove: 1, highest: 900 }, puzzles: [p('a')], ...(duel ? { duel } : {}) });
+  const duel = { id: 'x/1/0', s: [1, 2], name: 'Ann' }, l = O.addRun(R.addDuel([rec(1)], rec(2, duel)), rec(3)); assert.equal(O.historyOf(l).length, 3); assert.deepEqual(l.find((x) => x.t === 2).duel, duel); assert.equal(O.recentLabel(l[1], 'now'), 'Rush, 1 solved, 100% accuracy, now'); assert.equal(R.duelText(R.historyOf(l)[1]), 'Duel, 1–2 vs Ann');
+});
+
 await test('cancel, idle, freed seats, retention', async () => {
   let w = room(), [a, b] = await lobby(w); await a.leave(); assert.deepEqual((await b.poll()).body.phase ?? b.last.body.error, 'closed'); assert.equal(b.s.why, 'cancelled'); assert.deepEqual((await w.player('c').op('join', { code: a.code })).body, { error: 'gone' });
   w = room(); a = w.player('a'); await a.create(); T += 31 * 60e3; await a.poll(); assert.deepEqual([a.s.phase, a.s.why], ['closed', 'idle']);
@@ -606,9 +715,11 @@ await test('two pages, public/duel.js itself: back to the duel in the same tab, 
         const [a, b, code] = await pair(); assert.match((await a.state()).screen, /Most solved wins, then fewer mistakes/); assert.match((await a.state()).screen, /Cancel/); await sleep(6000);
         await a.leave(); await a.open(code); await sleep(1500); await a.ready(); await b.ready(); const t = Date.now(); await begun(a, b); assert.ok(Date.now() - t < 12e3, 'ready at once: ' + (Date.now() - t));
         assert.equal((await a.state()).playing, true); await a.solve(2); await b.solve(1); await sleep(4000); await a.end(); await b.end(); await until(async () => /You won/.test((await a.state()).screen), 'the result');
-        assert.equal((await a.state()).playing, false); const t0 = (await a.state()).began; await a.leave(); await a.open(code); await until(async () => /You won/.test((await a.state()).screen), 'the result again'); await sleep(1500); await a.ready(); await b.ready(); await begun(a, b, t0);
-        // and while the other's board is gone, nothing pretends
+        assert.equal((await a.state()).playing, false); const kept = async (c) => (await c.history()).list; await until(async () => (await kept(a))[0]?.[0] === 'Rush, 2 solved, 100% accuracy, Duel, 2–1 vs Guest', 'in Recent runs'); assert.deepEqual(await kept(b), [['Rush, 1 solved, 100% accuracy, Duel, 1–2 vs Guest', 1, true]]); await sleep(5000); assert.equal((await a.history()).told, 1, 'polls write nothing again');
+        const t0 = (await a.state()).began; await a.leave(); await a.open(code); await until(async () => /You won/.test((await a.state()).screen), 'the result again'); await sleep(1500); await a.ready(); await b.ready(); await begun(a, b, t0);
+        assert.equal((await kept(a)).length, 1, 'once, whatever was opened again'); // and while the other's board is gone, nothing pretends
         await a.solve(1); await sleep(1500); await a.boardDies(); await until(async () => /Your run ended/.test((await a.state()).screen), 'said'); await b.end(); await until(async () => /You lost/.test((await b.state()).screen), 'b', 8000);
+        assert.equal((await kept(a)).length, 1, 'a run the board ended isn\'t kept, as solo'); assert.equal((await kept(b)).length, 1, 'nothing finished in it');
         await until(async () => { const x = await a.state(); return x.rematch.disabled === true && /LOAD Retry/.test(x.boardLine); }, 'no Rematch without a board'); await a.board({ up: true }); await until(async () => (await a.state()).rematch.disabled === false && (await a.state()).boardLine === '', 'the board came back');
       })(),
       (async () => { // a lost leave
@@ -648,7 +759,7 @@ await test('a tab closed mid-run and the link opened again: the fresh page knows
         await a.solve(1); await a.net({ cut: false }); await until(async () => /Open in another tab/.test((await a.state()).screen), 'told', 8000); const x = await a.state(); assert.deepEqual([x.running, x.playing], [false, false]); await sleep(5000); assert.equal((await a.state()).drawn, x.drawn); assert.match((await c.state()).screen, /Left/); assert.equal((await c.state()).s.seats[0].run.score, 2); await until(async () => !(await a.queue()), 'its result taken');
       })(),
       (async () => { // a closing page's leave goes as a beacon too (text/plain); the same tab back after a lost leave
-        const [a, b] = await begun(); await a.net({ dropLeave: true }); await a.close(); assert.deepEqual((await a.beacons()).map((x) => [x.op, x.p.marks, typeof x.page]), [['leave', '11', 'string']]); await until(async () => (await b.state()).s.seats[0].run.over === 'left', 'left', 2500);
+        const [a, b] = await begun(); await a.net({ dropLeave: true }); await a.close(); assert.deepEqual((await a.beacons()).map((x) => [x.op, x.p.marks, typeof x.page]), [['leave', '11', 'string']]); await until(async () => (await b.state()).s.seats[0].run.over === 'left', 'left', 2500); assert.deepEqual((await a.history()).list, [['Rush, 2 solved, 100% accuracy, Duel, left', 2, true]]);
         const [c, d, code] = await begun(); await c.net({ dropLeave: true }); await c.leave(); await sleep(500); await c.open(code); await until(async () => (await d.state()).s.seats[0].run.over === 'left' && /You left/.test((await c.state()).screen), 'quit', 4000); assert.deepEqual((await c.locks()).held, []);
       })(),
       (async () => { // two fresh tabs after that: the later one has the result, and neither is drawn again
@@ -701,6 +812,18 @@ await test('the result page: lanes and cards with both players\' results; polls 
       })(),
     ]);
   } finally { for (const c of all) await c.stop(); await S.stop(child); }
+});
+await test('rollback: the server before this (f2afbb4c8) reads a database with duel runs in it, posts solo runs to it, and this one goes on from there', async () => {
+  const old = path.join(dir, 'prev'); fs.mkdirSync(old);
+  const r = spawnSync('sh', ['-c', `git archive f2afbb4c8 server shared public | tar -x -C "${old}"`], { cwd: ROOT, encoding: 'utf8' }); if (r.status) { console.log('   (skipped: no history here)'); return; }
+  const x = await played(); await x.a.result(body(x.set, '1101')); await x.b.prog('1', { end: true }); x.w.close(); const O = testServer(dir, { root: old });
+  for (const Z of [O, S, O]) {
+    const child = await Z.boot(x.w.file, { TINUE_CONTEST: '1' }); const top = await (await fetch(Z.base + '/api/rush/top?mode=rush&size=6')).json(); assert.equal(top.top[0].score, 3); assert.equal(top.top[0].named, false);
+    const run = await (await fetch(Z.base + '/api/rush/run?mode=rush&size=6')).json(), ids = run.puzzles.map((p) => p.id), post = async (marks) => (await fetch(Z.base + '/api/rush/result', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body(run.puzzles, marks), run: run.run, pages: [{ start: 0, ids, sig: run.sig }], guest: { gid: gid('a') } }) })).json();
+    const a = await post('11'); assert.ok(a.id, JSON.stringify(a)); assert.deepEqual([a.best.rush.all, a.newBest], [3, null], 'the duel\'s run is one of its bests there too'); assert.equal((await post('11')).error, 'run already posted');
+    const c = await (await fetch(Z.base + '/api/rush/duel/result', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body(x.set, '1101'), code: x.a.code, seat: x.a.seat, round: 1 }) })).json(); assert.deepEqual(c, { id: 1 }); await Z.stop(child);
+  }
+  const d = new DatabaseSync(x.w.file, { readOnly: true }); assert.deepEqual(d.prepare('SELECT COUNT(*) n, COUNT(duel) k FROM rush_runs').get(), Object.assign(Object.create(null), { n: 4, k: 1 })); d.close();
 });
 await test('the schema is additive: a database with duels boots under the code before them (git show of main), and solo works there', async () => {
   const old = path.join(dir, 'old'); fs.mkdirSync(old);
