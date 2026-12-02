@@ -326,7 +326,7 @@ const abandonedBody = (s) => {
   return b && { ...b, run: s.token, pages: s.pages, ...(s.who ? {} : { guest: { gid: guestId() } }) };
 };
 function abandon(s, keepalive = false) {
-  if (s?.duel) { if (!s.ended && !s.gone) s.duel.left(s, keepalive); return; } // (a duel's, told to its room)
+  if (s?.duel) { if (!s.gone) s.duel.left(s, keepalive); return; } // (a duel's, told to its room; one in its end beat is sent now)
   if (!s || s.ended || s.gone || !R.canAbandon(s.run, s.cur)) return;
   const body = abandonedBody(s);
   if (!body) return; // (a Rush timed out before finishing a puzzle: nothing to send)

@@ -261,21 +261,22 @@ function strip() {
     : `<span class="duel-bar-name">${K.esc(o.name)}</span><span><b>${o.score}</b> ✓</span><span><b>${o.errors}</b> ✗</span><span class="duel-bar-time">${K.esc(o.time)}</span>`;
   if (el.innerHTML !== html) el.innerHTML = html;
 }
-// The page is being left (or closed) in the middle of a run.
+// The page is being left (or closed) in the middle of a run, or in its end beat.
 function left(c, s, closing = false) {
-  if (K.timedOut(s)) { s.gone = 'ended'; s.ended = true; c.gone = false; c.play = 'ended'; keepRec(c, s); keepRun(c, s); sendResult(c, s, true); if (closing) K.beacon?.(URL_, { page: PAGE, ...guest(), op: 'poll', code: c.code, seat: c.seat, n: ++asked, ...progressBody(c) }); return; } // (its clock had run out: a finished run)
+  if (s.ended || K.timedOut(s)) { s.gone = 'ended'; s.ended = true; c.gone = false; c.play = 'ended'; keepRec(c, s); keepRun(c, s); sendResult(c, s, true); if (closing) K.beacon?.(URL_, { page: PAGE, ...guest(), op: 'poll', code: c.code, seat: c.seat, n: ++asked, ...progressBody(c) }); return; } // (its clock had run out: a finished run)
   s.gone = 'left';
   c.gone = true; keepRec(c, s); keepRun(c, s);
   const body = { op: 'leave', code: c.code, seat: c.seat, ...progressBody(c) };
   call(body, { keepalive: true }).catch(() => {});
   if (closing) K.beacon?.(URL_, { page: PAGE, ...guest(), ...body });
 }
-// The run's end beat is over (or the board died: told to the room as left).
+// The run's end beat is over (or the board died: told to the room as left). Kept and sent whatever is on screen by now.
 function ended(c, s) {
+  c.play = 'ended'; keepRec(c, s); keepRun(c, s);
+  if (!s.gone) sendResult(c, s, C !== c);
   if (C !== c) return;
-  c.play = 'ended'; c.key = null; keepRec(c, s); keepRun(c, s);
+  c.key = null;
   plain();
-  if (!s.gone) sendResult(c, s);
   if (s.boardDown) c.down = true;
   drive();
   soon();

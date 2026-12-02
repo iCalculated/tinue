@@ -315,6 +315,14 @@ await step('nav', 'off the page and back: the run goes on at the Rush tab, Duel 
   await A.ev(`Object.defineProperty(document, 'hidden', { value: true, configurable: true }), Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }), document.dispatchEvent(new Event('visibilitychange')), 1`); await sleep(1500);
   assert.deepEqual([await A.ev(`localStorage.getItem('tinue.rushQueue')`), (await recent(A)).length], [null, before]); await A.ev(`delete document.hidden, delete document.visibilityState, document.dispatchEvent(new Event('visibilitychange')), 1`);
   await B2.until(`/2\\s*✓/.test(document.querySelector('#duel-bar').innerText)`, 'still live', 5000); await ended(A, 90e3); await ended(B2, 90e3); await A.has('You won');
+  // off to another page, or the tab reloaded, in the end beat: the run is kept, sent and counted all the same
+  for (const [k, go] of [['nav', `location.hash = '#/'`], ['reload', `location.reload()`]]) {
+    RUN_MS = 22e3; await pair(A, B2); await ready2(A, B2); await begun(A); await begun(B2); await solve(A, 0); const n = (await recent(A)).length, c = await codeOf(A);
+    await A.until(`document.querySelector('#rush-board-wrap').classList.contains('rush-over')`, 'over', 60e3); await A.ev(go + ', 1'); await ended(B2, 60e3); await B2.has('You lost'); assert.doesNotMatch(await B2.text(), /Left/, k);
+    if (k === 'reload') { await ended(A, 30e3); await A.has('You won'); } assert.equal((await recent(A)).length, n + 1, k); assert.match((await recent(A))[0], /^Duel/); assert.equal(await A.ev(`localStorage.getItem('tinue.duelQueue')`), null);
+    const d = new DatabaseSync(DB, { readOnly: true }); assert.deepEqual(d.prepare('SELECT score FROM rush_runs WHERE duel LIKE ? ORDER BY duel').all(c + '/%').map((x) => x.score), [1, 0], k); d.close();
+    await A.goto('#/rush'); await B2.goto('#/rush');
+  }
   // the creator goes off from the waiting page; the friend joins; Duel again
   RUN_MS = 22e3; await A.goto('#/rush'); await A.click('#rush-duel-go'); await A.has('Copy link'); const c2 = await codeOf(A); await A.ev(`location.hash = '#/'`); await B2.goto('#/rush/' + c2); await B2.has('Board ready'); await B2.has('Away', 30e3);
   await A.ev(`location.hash = '#/rush'`); await A.click('#rush-duel-go'); await A.until(`!!document.querySelector('#duel-ready')`, 'the lobby'); assert.equal(await codeOf(A), c2); await A.until(`!document.querySelector('#duel-ready').disabled`, 'ready'); await ready2(A, B2); await begun(A); await begun(B2); await ended(A); await ended(B2); await A.has('Draw');
