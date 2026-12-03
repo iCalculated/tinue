@@ -12,8 +12,9 @@
 // No animated picture: a moving one is 10 to 50 times the bytes and the work, and phones show its first frame or nothing.
 import crypto from 'node:crypto';
 import { canvas, fit, mix, textWidth } from './paint.js';
+import { C as FELT, SEAM, STONE, LAST } from './share.js';
 import * as D from '../public/duel-rules.js';
-import { RUSH_MS, clockText } from '../public/rush-rules.js';
+import { RUSH_MS } from '../public/rush-rules.js';
 
 export const WIDTH = 1200, HEIGHT = 630, JSON_MAX = 3000;
 const PNGS = 200, PNG_BYTES = 16e6, DRAWS = 60, LOOKS = 300; // pictures kept; a client's drawn in 10 min, and its looks a minute
@@ -30,22 +31,51 @@ const X = 44, W = WIDTH - 2 * X, LANES = 412, LANE_H = 74, LANE_GAP = 8;
 const steps = (blocks, start) => { let s = 0; return [{ t: start, s, combo: 0 }, ...blocks.map((b) => ({ t: b.to, s: s += b.ok ? 1 : 0, combo: b.combo }))]; };
 
 // x: { names: [a, b | null], runs: [a, b] | null } (runs as the result page's: marks, timing, combo, over, never, score, errors)
+// Before a result: a row of the felt board, the first player's road along it, and a square marked for the other, whose stones
+// face it once they have joined. Drawn as the puzzle cards' board (share.js), under the two names.
+export const INVITE_H = 400;
+const SQ = 150, HEAD_H = 124, box = (x, y, w, h, r) => { // a rounded rectangle
+  const p = []; for (const [cx, cy, a] of [[x + w - r, y + r, -1], [x + w - r, y + h - r, 0], [x + r, y + h - r, 1], [x + r, y + r, 2]]) for (let i = 0; i <= 8; i++) { const t = (a + i / 8) * Math.PI / 2; p.push([cx + r * Math.cos(t), cy + r * Math.sin(t)]); }
+  return [p];
+};
+function invitePng(names) {
+  const cv = canvas(WIDTH, INVITE_H, BG), top = HEAD_H + 6, mid = (top + INVITE_H) / 2, on = names[1] != null;
+  for (const k of [0, 1]) { const f = fit(names[k] ?? '?', W / 2 - 24, 60, 34); cv.text(f.text, k ? X + W : X, 82, f.px, names[k] == null ? MUTED : HI, k); cv.rect(k * WIDTH / 2, HEAD_H, WIDTH / 2, 6, k && !on ? LINE : SEAT[k]); }
+  cv.rect(0, top, WIDTH, INVITE_H - top, FELT.b1);
+  const step = SQ * SEAM.period, dash = SQ * SEAM.dash, t = SQ * SEAM.width;
+  for (let x = SQ; x < WIDTH; x += SQ) for (let y = top; y < INVITE_H; y += step) cv.rect(x - t / 2, y, t, Math.min(dash, INVITE_H - y), FELT.thread, SEAM.alpha);
+  for (const y of [mid - SQ / 2, mid + SQ / 2]) for (let x = 0; x < WIDTH; x += step) cv.rect(x, y - t / 2, dash, t, FELT.thread, SEAM.alpha);
+  const s = SQ * STONE.size, edge = 2;
+  const stone = (x, y, k, cap) => {
+    const r = cap ? s / 2 : s * STONE.radius, l = x - s / 2, u = y - s / 2, side = k ? ['p2', 'p2s', 'p2b'] : ['p1', 'p1s', 'p1b'];
+    for (const [g, a] of [[4, 0.06], [2, 0.08], [0, 0.12]]) cv.poly(box(l - g, u - g + 5, s + 2 * g, s + 2 * g, r + g), FELT.shadow, a);
+    cv.poly(box(l, u, s, s, r), FELT[side[2]]); cv.poly(box(l + edge, u + edge, s - 2 * edge, s - 2 * edge, r - edge), FELT[side[cap ? 1 : 0]]);
+  };
+  for (const k of on ? [0, 1] : [0]) for (let i = 0; i < 4; i++) {
+    const x = (i + 0.5) * SQ, n = [1, 2, 1, 1][i]; // (a captive under one, as on a board)
+    for (let j = 0; j < n; j++) stone(k ? WIDTH - x : x, mid + (n - 1) * 5 - j * 11, j < n - 1 ? 1 - k : k, i === 3);
+  }
+  if (!on) { // the square they would play on: the last move's thread, dashed
+    const a = SQ * LAST.inset, x = 4 * SQ + a, y = mid - SQ / 2 + a, w = SQ - 2 * a, lw = SQ * LAST.dashed, n = 7, u = w / (2 * n - 1);
+    cv.rect(x, y, w, w, FELT.pri, LAST.wash);
+    for (let i = 0; i < n; i++) { const o = i * 2 * u; for (const [l, t_, ww, hh] of [[x + o, y, u, lw], [x + o, y + w - lw, u, lw]]) cv.rect(l, t_, ww, hh, FELT.pri); if (i && i < n - 1) for (const l of [x, x + w - lw]) cv.rect(l, y + o, lw, u, FELT.pri); }
+  }
+  return cv.png();
+}
 export function duelPng({ names, runs }) {
+  if (!runs) return invitePng(names);
   const cv = canvas(WIDTH, HEIGHT, BG), right = (k) => (k ? X + W : X);
   const none = { start: 0, end: 0, blocks: [] };
-  const L = !runs ? { lanes: [none, none], end: RUSH_MS } : runs.every((r) => !r.marks) ? { lanes: runs.map((r) => D.laneOf(r) ?? none), end: Math.max(RUSH_MS, ...runs.map((r) => D.laneOf(r)?.end ?? 0)) } : D.lanesOf(...runs);
+  const L = runs.every((r) => !r.marks) ? { lanes: runs.map((r) => D.laneOf(r) ?? none), end: Math.max(RUSH_MS, ...runs.map((r) => D.laneOf(r)?.end ?? 0)) } : D.lanesOf(...runs);
   for (const k of [0, 1]) {
-    if (names[k] == null) continue;
     const f = fit(names[k], W / 2 - 24, 52, 34);
     cv.text(f.text, right(k), 66, f.px, HI, k);
-    if (!runs) continue;
     const n = String(runs[k].score), left = D.leftText(runs[k]);
     cv.text(n, right(k), 178, 128, SEAT[k], k);
     if (left) cv.text(left, right(k) + (k ? -1 : 1) * (textWidth(n, 128) + 22), 178, 38, MUTED, k);
   }
-  if (!runs) cv.text(clockText(RUSH_MS), WIDTH / 2, 300, 150, MUTED, 0.5);
   const end = L ? L.end : Math.max(1, ...runs.map((r) => r.marks.length)), x = (t) => X + W * t / end;
-  if (runs) drawRace(cv, runs, L, end, x);
+  drawRace(cv, runs, L, end, x);
   if (!L) return cv.png();
   for (const k of [0, 1]) {
     const y = LANES + k * (LANE_H + LANE_GAP), blocks = L.lanes[k].blocks;
@@ -112,7 +142,7 @@ function words(g) {
     big: `## ${md(names[0])} ${a.score} – ${b.score} ${md(names[1])}`, lines: [line, ...gone.map(([n, w]) => `${md(n)} ${w}`), ...(tally ? [tally] : [])], color: o ? SEAT[o > 0 ? 0 : 1] : NEUTRAL, button: 'Open' };
 }
 const drawn = (g) => ({ names: g.names, runs: g.state === 'final' ? g.runs : null });
-export const versionOf = (g) => crypto.createHash('sha256').update('2' + JSON.stringify(drawn(g))).digest('base64url').slice(0, 12); // ('2': the drawing's own)
+export const versionOf = (g) => crypto.createHash('sha256').update('3' + JSON.stringify(drawn(g))).digest('base64url').slice(0, 12); // ('3': the drawing's own)
 
 // The component embed, at most JSON_MAX bytes: lines go first, then the description.
 export function component(w, { url, image, alt, site }) {
@@ -127,7 +157,7 @@ export function component(w, { url, image, alt, site }) {
 // base: the page's address ('https://tinue.me/', '…/beta/'). code null: not one. round: as asked for, or null.
 export function duelPage(g, { base, code, round }) {
   const w = words(g), self = !g ? base + (code ? 'duel/' + code : '') : base + 'duel/' + code + (round ? '/' + round : '');
-  const pic = g ? { url: `${base}duel/${code}${g.state === 'final' ? '/' + g.round : ''}.png?v=${versionOf(g)}`, w: WIDTH, h: HEIGHT } : { url: base.replace(/beta\/$/, '') + 'og.png', w: 600, h: 675 };
+  const pic = g ? { url: `${base}duel/${code}${g.state === 'final' ? '/' + g.round : ''}.png?v=${versionOf(g)}`, w: WIDTH, h: g.state === 'final' ? HEIGHT : INVITE_H } : { url: base.replace(/beta\/$/, '') + 'og.png', w: 600, h: 675 };
   const to = base + '#/rush' + (code ? '/' + code : ''), rush = base + '#/rush', alt = g ? w.title : 'tinue';
   const json = component(w, { url: self, image: pic.url, alt, site: rush });
   // A final round: only a browser that played it is sent on (its own runs say so: duel.js keepRun); anyone else's duel page

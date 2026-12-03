@@ -12,7 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { testServer, ROOT } from './lib/boot.mjs';
 import { createRush } from '../server/rush.js';
 import { createDuel } from '../server/duel.js';
-import { createDuelCards, component, duelPage, duelPng, versionOf, isDuelPath, JSON_MAX, WIDTH, HEIGHT } from '../server/duel-card.js';
+import { createDuelCards, component, duelPage, duelPng, versionOf, isDuelPath, JSON_MAX, WIDTH, HEIGHT, INVITE_H } from '../server/duel-card.js';
 import { fit, textWidth } from '../server/paint.js';
 
 let n = 0, failed = 0, T = 1.8e12;
@@ -139,7 +139,7 @@ await test('unknown, malformed, over the limit: the general card, 200, never an 
     const r = w.get(p); assert.equal(r.status, 200, p); assert.equal(textOf(valid(embed(r.body))), '## tinue Rush\n-# Tak puzzles against the clock.', p); assert.ok(!r.body.includes('script>"') && !r.body.includes('Ann'), p); assert.equal(meta(r.body, 'robots'), 'noindex'); assert.equal(meta(r.body, 'referrer'), 'no-referrer'); assert.equal(r.headers['x-robots-tag'], 'noindex'); assert.equal(r.headers['referrer-policy'], 'no-referrer'); assert.equal(r.headers['set-cookie'], undefined); }
   for (const p of ['/duel/' + 'x'.repeat(16) + '.png', `/duel/${code}/7.png`, '/duel/x.png']) if (/\.png$/.test(p)) { const r = w.get(p); assert.ok(r.status === 302 && r.headers.location === 'https://tinue.me/og.png' || r.status === 200 && p === '/duel/x.png', p); }
   const g = w.get(`/duel/${code}`), h = w.get(`/duel/${code}`, { method: 'HEAD' }); assert.equal(h.body, undefined); assert.deepEqual(h.headers, g.headers); assert.equal(+g.headers['content-length'], Buffer.byteLength(g.body));
-  const url = new URL(embed(g.body).components.find((x) => x.type === 12).items[0].media.url), pic = w.get(url.pathname + url.search); assert.equal(pic.headers['cache-control'], 'public, max-age=3600, immutable'); assert.equal(pic.headers['content-type'], 'image/png'); assert.equal(w.get(url.pathname).headers['cache-control'], 'public, max-age=60'); assert.equal(w.get(url.pathname + '?v=no').headers['cache-control'], 'public, max-age=60'); const p = png(pic.body); assert.deepEqual([p.w, p.h], [WIDTH, HEIGHT]);
+  const url = new URL(embed(g.body).components.find((x) => x.type === 12).items[0].media.url), pic = w.get(url.pathname + url.search); assert.equal(pic.headers['cache-control'], 'public, max-age=3600, immutable'); assert.equal(pic.headers['content-type'], 'image/png'); assert.equal(w.get(url.pathname).headers['cache-control'], 'public, max-age=60'); assert.equal(w.get(url.pathname + '?v=no').headers['cache-control'], 'public, max-age=60'); const p = png(pic.body); assert.deepEqual([p.w, p.h], [WIDTH, INVITE_H]);
   assert.equal(w.draws(), 1, 'drawn once'); const hp = w.get(url.pathname + url.search, { method: 'HEAD' }); assert.equal(+hp.headers['content-length'], pic.body.length); assert.equal(hp.body, undefined);
   const beta = w.get('/beta/duel/' + code); assert.ok(beta.body.includes(`https://tinue.me/beta/#/rush/${code}`)); assert.ok(beta.body.includes(`https://tinue.me/beta/duel/${code}.png?v=`)); assert.equal(meta(w.get('/beta/duel/zz').body, 'og:image'), 'https://tinue.me/og.png');
   for (let i = 0; i < 400; i++) w.get(`/duel/${code}`, { ip: 'flood' }); const over = w.get(`/duel/${code}`, { ip: 'flood' }); assert.equal(over.status, 200); assert.equal(meta(over.body, 'og:title'), 'tinue Rush'); assert.equal(over.headers['cache-control'], 'no-store'); assert.equal(meta(w.get(`/duel/${code}`, { ip: 'discord' }).body, 'og:title'), 'Ann_1 wants a duel', 'others are not refused');
@@ -165,7 +165,11 @@ await test('the picture: its size, the lanes where the result page has them, sha
   assert.deepEqual(p.at(0, 0), [22, 21, 18]); assert.deepEqual(p.at(x(50e3), 450), [29, 28, 25], 'no time played: empty'); assert.deepEqual(p.at(x(50e3), 530), [29, 28, 25]);
   const S0 = p.at(x(2e3), 450), S1 = p.at(x(16e3), 450); assert.ok(S0[2] > 80 && S1[2] > S0[2] + 20, 'brighter: longer combo ' + S0 + ' ' + S1); assert.deepEqual(p.at(x(22e3), 420), [42, 28, 27], 'a miss'); assert.deepEqual(p.at(x(22e3), 482), [236, 122, 116], 'its line'); const o = p.at(x(2e3), 530); assert.ok(o[0] > o[2] + 30, 'the other is amber');
   assert.ok(Array.from({ length: 200 }, (_, i) => p.at(44 + i, 130)).some((c) => c[2] === 240 && c[0] === 90), 'a score in blue'); assert.ok(Array.from({ length: 200 }, (_, i) => p.at(1155 - i, 130)).some((c) => c[0] === 224 && c[2] === 58), 'and amber');
-  const wait = png(duelPng({ names: ['Ann', null], runs: null })); for (let k = 0; k < 400; k += 7) assert.deepEqual(wait.at(1155 - k, 130), [22, 21, 18], 'nobody there yet'); assert.deepEqual(wait.at(600, 450), [29, 28, 25]);
+  // before a result: a row of the felt board under the names; the other's stones only once they have joined
+  const wait = png(duelPng({ names: ['Ann', null], runs: null })), on = png(duelPng({ names: ['Ann', 'Ben'], runs: null }));
+  assert.deepEqual([wait.w, wait.h, on.w, on.h], [WIDTH, INVITE_H, WIDTH, INVITE_H]); const felt = [74, 103, 97], white = [236, 231, 219], black = [21, 27, 26];
+  assert.deepEqual([wait.at(75, 265), on.at(75, 265)], [white, white]); for (const x of [825, 1125]) assert.deepEqual([wait.at(x, 265), on.at(x, 265)], [felt, black], 'nobody there yet');
+  assert.deepEqual([wait.at(900, 127), on.at(900, 127), on.at(300, 127)], [[61, 58, 54], [224, 161, 58], [90, 167, 240]]);
   const none = (m) => ({ marks: m, combo: 0, over: 'done', score: ones(m), errors: m.length - ones(m) }), long = run('1'.repeat(100), 1.2e6);
   for (const runs of [[none(''), none('')], [none('110'), run('11')], [none('0'), none('0')], [long, long], [{ ...none(''), over: 'left', never: true }, run('1')], [run('1'), { ...none('1'), timing: { s: 5, t: 'x' } }], [{ ...run('1'), timing: { s: 0, t: [[1.2e6, 0, 1]], e: 1.2e6 } }, none('')]]) assert.equal(png(duelPng({ names: ['a', 'b'], runs })).h, HEIGHT);
   // both lines are seen where they coincide; a tie decided on mistakes: the winner's over, and said
