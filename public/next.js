@@ -20,6 +20,7 @@ export const BATCH = 10, REFILL_AT = 2, DRIFT = 50;
 // currentId(): the puzzle on the board, if any.
 export function createNext({ get, store, now = Date.now, filterKey, playerKey, query, settled, rating, currentId = () => null }) {
   let pair = null, prefetched = null; // pair: { id, key, req -> { win, loss } }; prefetched: { key, req -> { puzzle } }
+  let chosen = null; // the id of the next puzzle this page chose and stored (another tab may have stored its own since)
   let queue = store.get('queue', null), filling = null; // queue: { key, who, rating, at, puzzles: [upcoming, not shown yet] }
   const queueOk = () => !!queue && queue.key === filterKey() && queue.who === playerKey() && now() - queue.at < NEXT_TTL;
   const drifted = () => rating() == null || Math.abs(rating() - queue.rating) > DRIFT;
@@ -87,11 +88,19 @@ export function createNext({ get, store, now = Date.now, filterKey, playerKey, q
     pair = { id: p.id, key: filterKey(), req: get('/api/next?' + query() + '&for=' + encodeURIComponent(p.id)).catch(() => null) };
   }
 
+  // The stored next puzzle, if it's for this player and these filters and still fresh.
+  function stored() {
+    const nx = store.get('next', null);
+    return nx?.puzzle && nx.who === playerKey() && nx.key === filterKey() && now() - nx.at < NEXT_TTL ? nx : null;
+  }
+
   // The result of puzzle id is in. usePair: it counted as the pair assumed (no hint, the upload answered).
   function prefetchNext(win, id, usePair) {
-    store.del('next'); // the stored one was this puzzle: it's played now
     dropStale();
-    const key = filterKey();
+    const key = filterKey(), nx = stored();
+    // Not the stored one's result: the player went back to an earlier puzzle. The one they left unfinished is still next.
+    if (nx && nx.puzzle.id !== id && nx.puzzle.id === chosen) { pair = null; prefetched = { key, req: Promise.resolve({ puzzle: nx.puzzle }) }; return; }
+    store.del('next'); // the stored one was this puzzle: it's played now (or it's no longer good)
     const fromPair = usePair && pair?.id === id && pair?.key === key && pair.req.then((r) => r && { puzzle: win ? r.win : r.loss });
     let req;
     if (settled() && queueOk() && queue.puzzles.length) req = fromQueue();
@@ -99,11 +108,11 @@ export function createNext({ get, store, now = Date.now, filterKey, playerKey, q
     else req = settled() ? fromQueue() : get('/api/next?' + query()).catch(() => null);
     pair = null;
     prefetched = { key, req };
-    req.then((r) => { if (r?.puzzle && prefetched?.req === req) { store.set('next', { key, who: playerKey(), at: now(), puzzle: r.puzzle }); prune(); } });
+    req.then((r) => { if (r?.puzzle && prefetched?.req === req) { chosen = r.puzzle.id; store.set('next', { key, who: playerKey(), at: now(), puzzle: r.puzzle }); prune(); } });
   }
 
   // Another player now (sign in or out): nothing picked for the last one stays.
-  const forgetNext = () => { pair = null; prefetched = null; queue = null; store.del('next'); store.del('queue'); };
+  const forgetNext = () => { pair = null; prefetched = null; chosen = null; queue = null; store.del('next'); store.del('queue'); };
 
   // The prefetched next puzzle for the current filters, if any (a promise of { puzzle } or null); taking it clears it.
   // (A stored one stays until this puzzle's result: leaving halfway comes back to it.)
@@ -115,8 +124,8 @@ export function createNext({ get, store, now = Date.now, filterKey, playerKey, q
 
   // At boot: the puzzle picked after the last result here, if still fresh, so the first puzzle needs no request.
   function resume() {
-    const nx = store.get('next', null);
-    if (nx?.puzzle && nx.who === playerKey() && nx.key === filterKey() && now() - nx.at < NEXT_TTL) prefetched = { key: nx.key, req: Promise.resolve({ puzzle: nx.puzzle }) };
+    const nx = stored();
+    if (nx) { chosen = nx.puzzle.id; prefetched = { key: nx.key, req: Promise.resolve({ puzzle: nx.puzzle }) }; }
   }
 
   return { prefetchPair, prefetchNext, forgetNext, take, resume, get queue() { return queue; } };

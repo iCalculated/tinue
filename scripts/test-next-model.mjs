@@ -3,7 +3,7 @@
 // does around next.js. Zero dependencies.
 //   node scripts/test-next-model.mjs [depth=6] [runs=3000]
 //
-// Events: a result (win, loss, hint), Next, a request coming back or failing (the batch, the pair, a plain pick, each
+// Events: a result (win, loss, hint), Next, going back to the last puzzle finished, a request coming back or failing (the batch, the pair, a plain pick, each
 // in the order sent), a filter change, a change of player, a rating jump past DRIFT, a reload.
 // Checked after every step:
 //   1. no puzzle is served twice to the same player once played;
@@ -38,7 +38,7 @@ class Sim {
     this.n = createNext({
       get: (path) => new Promise((resolve, reject) => {
         const q = new URL(path, 'http://x').searchParams;
-        this.pending.push({ kind: q.get('n') ? 'batch' : q.get('for') ? 'pair' : 'one', q, who: this.player, key: this.filters, page, epoch: this.epoch, resolve, reject });
+        this.pending.push({ kind: q.get('n') ? 'batch' : q.get('for') ? 'pair' : 'one', q, who: this.player, key: this.filters, page, epoch: this.epoch, visit: this.cur, resolve, reject });
       }),
       store: this.store, now: () => 1.8e12, filterKey: () => this.filters, playerKey: () => this.player, query: () => 'q',
       settled: () => SETTLED[this.player], rating: () => this.rating[this.player], currentId: () => this.cur?.p.id,
@@ -64,6 +64,7 @@ class Sim {
     const ev = [];
     if (this.cur && !this.cur.reported) ev.push('win', 'loss', 'hint');
     if (!this.cur || this.cur.reported) ev.push('next');
+    if (this.done && this.done.who === this.player && this.done.id !== this.cur?.p.id) ev.push('back');
     for (const kind of ['batch', 'pair', 'one']) if (this.pending.some((c) => c.kind === kind)) ev.push(kind + '+', kind + '-');
     ev.push('filter', 'player', 'drift', 'reload');
     return ev;
@@ -91,9 +92,10 @@ class Sim {
     if (e === 'win' || e === 'loss' || e === 'hint') {
       const c = this.cur;
       c.ctx = { epoch: this.epoch, queueHad: (this.liveQueue() || []).length > 0 && SETTLED[this.player], usePair: e !== 'hint' };
-      c.reported = true;
+      c.reported = true; this.done = { ...c.p, who: this.player };
       this.played[this.player].add(c.p.id);
       this.n.prefetchNext(e === 'win', c.p.id, e !== 'hint');
+    } else if (e === 'back') { this.cur = { p: this.done, reported: false }; this.n.prefetchPair(this.done); // (a chip or a link: loadById)
     } else if (e === 'next') {
       const c = this.cur, ctx = c?.ctx;
       const ready = ctx && ctx.epoch === this.epoch && (ctx.queueHad || (ctx.usePair && c.pairEpoch === this.epoch));
@@ -103,8 +105,8 @@ class Sim {
     } else if (e.endsWith('+') || e.endsWith('-')) {
       const i = this.pending.findIndex((c) => c.kind === e.slice(0, -1)), [c] = this.pending.splice(i, 1);
       if (e.endsWith('+')) {
-        // the pair for the puzzle on the board, asked for under today's filters, player and page
-        if (c.kind === 'pair' && c.q.get('for') === this.cur?.p.id && c.epoch === this.epoch) this.cur.pairEpoch = this.epoch;
+        // the pair for the puzzle on the board (this visit's: not one from before going back), asked for under today's filters, player and page
+        if (c.kind === 'pair' && this.cur && c.visit === this.cur && c.epoch === this.epoch) this.cur.pairEpoch = this.epoch;
         c.resolve(this.serve(c));
       } else c.reject(new Error('net'));
     } else if (e === 'filter') { this.filters = this.filters === 'f0' ? 'f1' : 'f0'; this.epoch++; await this.load(); } // app.js: loadNext

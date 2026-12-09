@@ -1008,6 +1008,7 @@ async function report(win, s = S, flags = s, { keepalive = false, ms } = {}) {
   // (the log's moves in the puzzle's own orientation: pagesym.js toServer)
   const p = s.p, timing = { ms: (s.decidedMs ?? elapsed(s)) ?? undefined, log: s.log.length ? s.x.log(s.log) : undefined };
   let answered = false;
+  if (store.get('next', null)?.puzzle?.id === p.id) store.del('next'); // played: never the next one again, even if it's left before the server answers
   // Queued before it is posted (results.js). An earlier result for this puzzle still unsent stands, as it would at the server.
   const entry = results.add({ puzzleId: p.id, body: { puzzleId: p.id, win, ...(s.casual ? { casual: true } : { theme: s.theme || undefined }), ...timing }, b: BUILD, owner: owner(), gid: token ? null : guestId() });
   // Sent as the page goes away: this request carries the result, so the held copy isn't flushed again (unrated) on the
@@ -1047,7 +1048,10 @@ async function report(win, s = S, flags = s, { keepalive = false, ms } = {}) {
   if (s.queued) results.failed(s.notCounted === 'lost');
   // Not recorded, but the held copy is still there: a reload of this tab sends it (flushHeld). The cards say which.
   s.resend = !answered && !keepalive && heldRec.get()?.id === p.id;
-  session.push({ id: p.id, win, delta: s.delta }); saveSession();
+  // One chip per puzzle: played again, its first result stands, as at the server (unless only this one was rated).
+  const chip = session.find((x) => x.id === p.id);
+  if (!chip) session.push({ id: p.id, win, delta: s.delta }); else if (s.delta != null) Object.assign(chip, { win, delta: s.delta });
+  saveSession();
   renderAll();
   // The pair assumed this result counts (or is a repeat, which it allows for); if unrated or lost, ask again.
   if (S === s) nextQ.prefetchNext(win, p.id, !s.casual && answered);
@@ -2019,8 +2023,7 @@ function renderFeedback(mood, delta) {
 // Session card: your rating (with the latest change beside it) and one chip per puzzle, Lichess-style.
 function renderSession() {
   const mine = myRating(), shown = fmtRating(mine.rating, mine.provisional);
-  const last = session.at(-1);
-  $('#session').innerHTML = `<div><div class="label">Your rating</div><div class="rating-line"><span class="big">${shown}</span>${S.resultSent && last?.id === S.p.id && last.delta != null ? deltaSpan(last.delta) : ''}</div></div>
+  $('#session').innerHTML = `<div><div class="label">Your rating</div><div class="rating-line"><span class="big">${shown}</span>${S.resultSent && S.delta != null ? deltaSpan(S.delta) : ''}</div></div>
     <div class="streak">${session.map((x) => `<a class="${x.win ? 'w' : 'l'}${x.id === S.p.id ? ' cur' : ''}" href="#/puzzle/${esc(x.id)}${x.id === S.p.id && symNow() ? '/' + symNow() : ''}" title="Puzzle #${esc(x.id)}">${x.delta != null ? signed(x.delta) : x.win ? '✓' : '✗'}</a>`).join('')}</div>`;
 
 }

@@ -312,6 +312,51 @@ test('no duplicates or repeats over 60 puzzles with drifts, misses and both answ
   }
 });
 
+// Going back: X is finished, N started (it's the stored next one) and left, X played again from its link.
+const wentBack = async (opts = {}) => {
+  const w = world({ queue: { puzzles: q10() }, ...opts });
+  w.start({ id: 'x' }); await flush(); w.result(false);
+  const N = await w.nextPuzzle();
+  w.start(N); await flush();
+  w.start({ id: 'x' }); await flush();
+  return { w, N };
+};
+for (const settled of [true, false]) test(`going back and finishing an earlier puzzle: Next is the puzzle left unfinished (${settled ? 'queue' : 'pair'})`, async () => {
+  const { w, N } = await wentBack({ settled });
+  const q = w.queued();
+  for (let i = 0; i < 2; i++) { // (as often as they go back)
+    w.result(); await flush();
+    assert.equal(w.storedNext(), N.id);
+    assert.equal((await w.nextPuzzle()).id, N.id);
+    w.start(N); await flush();
+    if (!i) { w.start({ id: 'x' }); await flush(); }
+  }
+  assert.deepEqual(w.queued(), q, 'nothing else taken from the queue meanwhile');
+  w.result(); // N itself: on to a new one
+  const M = await w.nextPuzzle();
+  assert.ok(M.id !== N.id && M.id !== 'x', M.id);
+});
+test('going back after a reload: the puzzle left is still next', async () => {
+  const w = world({ queue: { puzzles: q10() }, next: { id: 'n' } });
+  w.n.resume(); w.start({ id: 'x' }); await flush(); w.result();
+  assert.equal((await w.nextPuzzle()).id, 'n');
+});
+test('going back: the puzzle left is not kept once finished (another tab), under other filters, or too old', async () => {
+  for (const change of [(w) => w.store.del('next'), (w) => { w.filters = 'hard|6|'; }, (w) => { w.t += NEXT_TTL; }]) {
+    const { w, N } = await wentBack();
+    change(w); w.result();
+    const r = await w.n.take();
+    assert.ok(r?.puzzle && r.puzzle.id !== N.id, `${change}: ${r?.puzzle?.id}`);
+  }
+});
+test("another tab's next puzzle is not taken over", async () => {
+  const w = world({ queue: { puzzles: q10() } });
+  w.start({ id: 'x' }); await flush();
+  w.store.set('next', { key: KEY, who: WHO, at: w.t, puzzle: { id: 'theirs' } });
+  w.result();
+  assert.equal((await w.nextPuzzle()).id, 'q0');
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + e.message.split('\n')[0]); }
